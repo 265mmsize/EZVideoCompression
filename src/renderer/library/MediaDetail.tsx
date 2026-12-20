@@ -16,6 +16,7 @@ export function MediaDetail({
   onCompare,
   onEdit,
   onViewer,
+  onPlay,
   onStep,
   width,
   onWidth,
@@ -26,6 +27,7 @@ export function MediaDetail({
   onCompare: (jobId: string) => void;
   onEdit: (path: string) => void;
   onViewer: () => void;
+  onPlay: () => void;
   /** 목록에서 이전·다음 항목으로 이동 */
   onStep?: (dir: 1 | -1) => void;
   /** 패널 너비 (px) 또는 '최대' */
@@ -56,42 +58,52 @@ export function MediaDetail({
           </p>
         </div>
         <div className="flex shrink-0 items-center gap-1">
-          <div
-            role="radiogroup"
-            aria-label="미리보기 크기"
-            className="flex overflow-hidden rounded border border-[var(--c-border)] text-xs"
-          >
-            {(
-              [
-                ['s', '작게'],
-                ['m', '보통'],
-                ['l', '크게'],
-                ['max', '최대'],
-              ] as const
-            ).map(([k, label]) => {
-              const value: DetailWidth = k === 'max' ? 'max' : DETAIL_PRESETS[k];
-              const active = width === value;
-              return (
-                <button
-                  key={k}
-                  type="button"
-                  role="radio"
-                  aria-checked={active}
-                  aria-label={`미리보기 ${label}`}
-                  onClick={() => onWidth(value)}
-                  className={`px-2 py-1 ${active ? 'bg-[var(--c-accent)] text-[var(--c-accent-text)]' : 'hover:bg-[var(--c-surface-2)]'}`}
-                >
-                  {label}
-                </button>
-              );
-            })}
-          </div>
+          <details className="text-xs text-[var(--c-muted)]">
+            <summary className="cursor-pointer rounded px-2 py-1.5 hover:bg-[var(--c-surface-2)]">
+              패널 크기
+            </summary>
+            <div
+              role="radiogroup"
+              aria-label="미리보기 크기"
+              className="mt-1 flex overflow-hidden rounded border border-[var(--c-border)] text-xs"
+            >
+              {(
+                [
+                  ['s', '작게'],
+                  ['m', '보통'],
+                  ['l', '크게'],
+                  ['max', '최대'],
+                ] as const
+              ).map(([k, label]) => {
+                const value: DetailWidth = k === 'max' ? 'max' : DETAIL_PRESETS[k];
+                const active = width === value;
+                return (
+                  <button
+                    key={k}
+                    type="button"
+                    role="radio"
+                    aria-checked={active}
+                    aria-label={`미리보기 ${label}`}
+                    onClick={() => onWidth(value)}
+                    className={`px-2 py-1 ${active ? 'bg-[var(--c-accent)] text-[var(--c-accent-text)]' : 'hover:bg-[var(--c-surface-2)]'}`}
+                  >
+                    {label}
+                  </button>
+                );
+              })}
+            </div>
+          </details>
           <Button onClick={onClose} aria-label="상세 닫기">
             닫기
           </Button>
         </div>
       </header>
 
+      {item.kind === 'video' && !item.missing && (
+        <Button variant="primary" onClick={onPlay}>
+          플레이어에서 열기
+        </Button>
+      )}
       {item.missing ? (
         <p className="rounded border border-[var(--c-warn)] p-2 text-sm">
           파일을 찾을 수 없습니다. 이동·삭제되었을 수 있습니다. 폴더를 다시 인덱싱하면 상태가
@@ -105,9 +117,15 @@ export function MediaDetail({
         <MediaPlayer media={{ kind: 'item', id: item.id }} itemId={item.id} onStep={onStep} />
       )}
 
-      <section>
-        <h3 className="mb-1 text-xs font-semibold text-[var(--c-muted)]">정보</h3>
-        <dl className="grid grid-cols-2 gap-x-2 gap-y-0.5 text-xs">
+      <details className="text-xs">
+        <summary className="cursor-pointer py-1 text-[var(--c-muted)]">
+          <span className="font-medium">파일 정보</span>
+          <span className="ml-2">
+            {item.width && item.height ? `${String(item.width)}×${String(item.height)}` : '-'} ·{' '}
+            {item.videoCodec ?? item.container ?? '-'} · {formatBytes(item.sizeBytes)}
+          </span>
+        </summary>
+        <dl className="mt-2 grid grid-cols-2 gap-x-2 gap-y-0.5 text-xs">
           <dt className="text-[var(--c-muted)]">종류</dt>
           <dd>{item.kind === 'video' ? '영상' : '이미지'}</dd>
           <dt className="text-[var(--c-muted)]">크기</dt>
@@ -132,11 +150,14 @@ export function MediaDetail({
           <dt className="text-[var(--c-muted)]">수정</dt>
           <dd>{new Date(item.mtimeMs).toLocaleString('ko-KR')}</dd>
         </dl>
-      </section>
+      </details>
 
       <section>
-        <h3 className="mb-1 text-xs font-semibold text-[var(--c-muted)]">
-          평점·라벨 (앱에만 저장, 파일은 수정하지 않음)
+        <h3
+          className="mb-1 text-xs font-semibold text-[var(--c-muted)]"
+          title="앱에만 저장하며 원본 파일은 수정하지 않습니다."
+        >
+          평점·라벨
         </h3>
         <div className="flex items-center gap-1" role="radiogroup" aria-label="평점">
           {[1, 2, 3, 4, 5].map((n) => (
@@ -172,39 +193,44 @@ export function MediaDetail({
         </div>
       </section>
 
-      <section>
-        <label className="text-xs font-semibold text-[var(--c-muted)]">
-          태그 (쉼표로 구분)
-          <input
-            className="mt-1 w-full rounded border border-[var(--c-border)] bg-[var(--c-surface)] p-1.5 text-sm font-normal"
-            value={tagsText}
-            onChange={(e) => setTagsText(e.target.value)}
-            onBlur={() => {
-              void libraryApi
-                .setTags(
-                  item.id,
-                  tagsText
-                    .split(',')
-                    .map((t) => t.trim())
-                    .filter(Boolean),
-                )
-                .then((u) => {
-                  if (u) onChanged(u);
-                });
-            }}
-          />
-        </label>
-        <label className="mt-2 block text-xs font-semibold text-[var(--c-muted)]">
-          메모
-          <textarea
-            className="mt-1 w-full rounded border border-[var(--c-border)] bg-[var(--c-surface)] p-1.5 text-sm font-normal"
-            rows={2}
-            value={note}
-            onChange={(e) => setNote(e.target.value)}
-            onBlur={() => void apply({ note: note.trim() === '' ? null : note })}
-          />
-        </label>
-      </section>
+      <details>
+        <summary className="cursor-pointer py-1 text-xs font-medium text-[var(--c-muted)]">
+          태그 및 메모
+        </summary>
+        <div className="pt-2">
+          <label className="text-xs font-semibold text-[var(--c-muted)]">
+            태그 (쉼표로 구분)
+            <input
+              className="mt-1 w-full rounded border border-[var(--c-border)] bg-[var(--c-surface)] p-1.5 text-sm font-normal"
+              value={tagsText}
+              onChange={(e) => setTagsText(e.target.value)}
+              onBlur={() => {
+                void libraryApi
+                  .setTags(
+                    item.id,
+                    tagsText
+                      .split(',')
+                      .map((t) => t.trim())
+                      .filter(Boolean),
+                  )
+                  .then((u) => {
+                    if (u) onChanged(u);
+                  });
+              }}
+            />
+          </label>
+          <label className="mt-2 block text-xs font-semibold text-[var(--c-muted)]">
+            메모
+            <textarea
+              className="mt-1 w-full rounded border border-[var(--c-border)] bg-[var(--c-surface)] p-1.5 text-sm font-normal"
+              rows={2}
+              value={note}
+              onChange={(e) => setNote(e.target.value)}
+              onBlur={() => void apply({ note: note.trim() === '' ? null : note })}
+            />
+          </label>
+        </div>
+      </details>
 
       <section>
         <h3 className="mb-1 text-xs font-semibold text-[var(--c-muted)]">압축</h3>
@@ -240,21 +266,6 @@ export function MediaDetail({
               압축 대기열에 추가
             </Button>
           )}
-          {item.kind === 'video' && !item.missing && item.audioCodec !== null && (
-            <Button
-              onClick={() =>
-                void libraryApi.extractAudio(item.id).then((r) => {
-                  if (r)
-                    notify(
-                      'info',
-                      `음성 추출됨: ${r.outputPath} (${formatDuration(r.durationSec)})`,
-                    );
-                })
-              }
-            >
-              음성(.mp3) 추출
-            </Button>
-          )}
           {item.kind === 'image' && !item.missing && (
             <Button variant="primary" onClick={() => onEdit(item.path)}>
               이미지 편집
@@ -263,19 +274,41 @@ export function MediaDetail({
           {item.kind === 'image' && !item.missing && (
             <Button onClick={onViewer}>뷰어로 보기 (Ctrl+M)</Button>
           )}
-          {(item.kind === 'image' || item.kind === 'video') && !item.missing && (
-            <Button
-              onClick={() =>
-                void libraryApi.stripMetadata(item.id).then((r) => {
-                  if (r) notify('info', `위치·메타데이터를 뺀 사본 저장됨: ${r.outputPath}`);
-                })
-              }
-            >
-              위치 정보 제거 사본
-            </Button>
-          )}
-          <Button onClick={() => void libraryApi.showInFolder(item.path)}>탐색기에서 열기</Button>
         </div>
+        <details className="mt-2">
+          <summary className="cursor-pointer py-1 text-xs font-medium text-[var(--c-muted)]">
+            추가 작업
+          </summary>
+          <div className="flex flex-wrap gap-1 pt-1">
+            {item.kind === 'video' && !item.missing && item.audioCodec !== null && (
+              <Button
+                onClick={() =>
+                  void libraryApi.extractAudio(item.id).then((r) => {
+                    if (r)
+                      notify(
+                        'info',
+                        `음성 추출됨: ${r.outputPath} (${formatDuration(r.durationSec)})`,
+                      );
+                  })
+                }
+              >
+                음성(.mp3) 추출
+              </Button>
+            )}
+            {(item.kind === 'image' || item.kind === 'video') && !item.missing && (
+              <Button
+                onClick={() =>
+                  void libraryApi.stripMetadata(item.id).then((r) => {
+                    if (r) notify('info', `위치·메타데이터를 뺀 사본 저장됨: ${r.outputPath}`);
+                  })
+                }
+              >
+                위치 정보 제거 사본
+              </Button>
+            )}
+            <Button onClick={() => void libraryApi.showInFolder(item.path)}>탐색기에서 열기</Button>
+          </div>
+        </details>
       </section>
     </aside>
   );

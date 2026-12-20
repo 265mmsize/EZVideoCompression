@@ -1,3 +1,14 @@
+import './VideoEditorWorkspace.css';
+import { ClipEditDialog } from './ClipEditDialog';
+import { PrecisionEditBar } from './PrecisionEditBar';
+import {
+  fitTimeline,
+  precisionEdit,
+  renderIdentity,
+  sequenceFps,
+  stepFrame,
+  timelineTicks,
+} from '../../shared/precisionEdit';
 /**
  * 영상 편집 화면 (타임라인 기반).
  *
@@ -70,6 +81,7 @@ import { parseSubtitles } from '../library/subtitleParse';
 import { cuesToTexts, MAX_CLIP_TEXTS } from './subtitleImport';
 import { notify } from '../stores/appStore';
 import { useAppStore } from '../hooks/useAppStore';
+import { ProjectAutosave } from './projectAutosave';
 
 const AUTOSAVE_MS = 600;
 const FILMSTRIP_COUNT = 8;
@@ -158,12 +170,6 @@ function wallClockMs(): number {
   return Date.now();
 }
 
-/** 눈금 간격: 확대 정도에 따라 1·5·10초 */
-function rulerTicks(total: number, pxPerSec: number): number[] {
-  const step = pxPerSec >= 30 ? 1 : pxPerSec >= 12 ? 5 : 10;
-  return Array.from({ length: Math.floor(total / step) + 1 }, (_, i) => i * step);
-}
-
 /** 끌어 놓은 x 좌표(픽셀)가 놓인 클립의 가운데 앞쪽 위치. 그 클립 자리로 옮긴다. */
 function dropIndexAt(clips: EditClip[], starts: number[], xPx: number, pxPerSec: number): number {
   for (let i = 0; i < clips.length; i++) {
@@ -199,7 +205,11 @@ function locate(clips: EditClip[], time: number): { index: number; sourceSec: nu
   return null;
 }
 
-export function VideoEditorPage(): ReactNode {
+export function VideoEditorPage({
+  registerBeforeLeave,
+}: {
+  registerBeforeLeave?: (guard: () => Promise<boolean>) => () => void;
+} = {}): ReactNode {
   const [projects, setProjects] = useState<EditProjectSummary[]>([]);
   const [project, setProject] = useState<EditProject | null>(null);
   const projRef = useRef<EditProject | null>(null);
@@ -208,8 +218,22 @@ export function VideoEditorPage(): ReactNode {
   const [selectedClip, setSelectedClip] = useState<string | null>(null);
   const [playhead, setPlayhead] = useState(0);
   const [pxPerSec, setPxPerSec] = useState(PX_PER_SEC_DEFAULT);
+  const [snapEnabled, setSnapEnabled] = useState(true);
+  const [renderStarting, setRenderStarting] = useState(false);
+  const renderBusy = useRef(false);
+  const renderEvents = useRef(new Map<string, EditRenderProgress>());
+  const [renderSnapshot, setRenderSnapshot] = useState<{
+    renderId: string;
+    identity: string;
+    range: TimeRange | null;
+  } | null>(null);
+  const [frameStamp, setFrameStamp] = useState('');
   const [frameUrl, setFrameUrl] = useState<string | null>(null);
   const [render, setRender] = useState<EditRenderProgress | null>(null);
+  const [inspectorOpen, setInspectorOpen] = useState(false);
+  const [clipDialog, setClipDialog] = useState<{ id: string; mode: 'rename' | 'duration' } | null>(
+    null,
+  );
   const [panel, setPanel] = useState<'clip' | 'project' | 'export'>('clip');
   // 구간 선택(눈금 끌기 또는 I·O 키), 다중 선택 클립, 포인터 동작 상태
   const [rangeSel, setRangeSel] = useState<{ a: number; b: number } | null>(null);
@@ -228,29 +252,51 @@ export function VideoEditorPage(): ReactNode {
     list: MissingRef[];
   } | null>(null);
   const trackBoxRef = useRef<HTMLDivElement>(null);
+  const [timelineView, setTimelineView] = useState({ left: 0, width: 1200 });
   const previewBoxRef = useRef<HTMLDivElement>(null);
   // 고른 추가 트랙 클립 (메인 클립 선택과 함께 쓰지 않는다)
   const [selTrack, setSelTrack] = useState<TrackSel | null>(null);
   const [picked, setPicked] = useState<Set<string>>(() => new Set());
   const dragRef = useRef<DragState | null>(null);
   const innerRef = useRef<HTMLDivElement>(null);
-  const dirty = useRef(false);
+  const [autosave] = useState(
+    () =>
+      new ProjectAutosave<EditProject>(
+        async (snapshot) => Boolean(await libraryApi.editSave(snapshot)),
+        AUTOSAVE_MS,
+      ),
+  );
+  const mounted = useRef(false);
+  const openRequest = useRef(0);
+  const deletingProject = useRef<string | null>(null);
   const dragClip = useRef<string | null>(null);
 
   const refreshList = useCallback(async (): Promise<void> => {
     const list = await libraryApi.editProjects();
-    if (list) setProjects(list);
+    if (list && mounted.current) setProjects(list);
   }, []);
   useEffect(() => {
+    mounted.current = true;
     queueMicrotask(() => void refreshList());
-  }, [refreshList]);
+    return () => {
+      mounted.current = false;
+      // Parent navigation awaits the same queue; this also covers other React unmounts.
+      void autosave.flush();
+    };
+  }, [refreshList, autosave]);
+  useEffect(() => registerBeforeLeave?.(() => autosave.flush()), [registerBeforeLeave, autosave]);
 
   // 렌더 진행 이벤트
   useEffect(
     () =>
       subscribe('edit:render.progress', (p) => {
+        renderEvents.current.set(p.renderId, p);
+        if (renderEvents.current.size > 20) {
+          const first = renderEvents.current.keys().next().value;
+          if (first) renderEvents.current.delete(first);
+        }
         setRender((cur) =>
-          cur && cur.renderId !== p.renderId && cur.status === 'running' ? cur : p,
+          cur?.renderId === p.renderId && projRef.current?.id === p.projectId ? p : cur,
         );
         if (p.status === 'done') {
           notify(
@@ -264,26 +310,15 @@ export function VideoEditorPage(): ReactNode {
     [],
   );
 
-  // 자동 저장
-  useEffect(() => {
-    if (!project || !dirty.current) return;
-    const t = setTimeout(() => {
-      dirty.current = false;
-      void libraryApi.editSave(project).then((saved) => {
-        if (saved) void refreshList();
-      });
-    }, AUTOSAVE_MS);
-    return () => clearTimeout(t);
-  }, [project, refreshList]);
-
   /** 프로젝트 상태를 바꾸는 유일한 통로. 실행 취소 스택에 변경 전 상태를 남긴다. */
   const commit = (next: EditProject | null, record: boolean, key: string | null = null): void => {
+    if (next && deletingProject.current === next.id) return;
     const cur = projRef.current;
     if (record && cur && next) {
       hist.current = recordChange(hist.current, cur, wallClockMs(), key);
       setHistCount({ u: hist.current.past.length, r: hist.current.future.length });
     }
-    if (next) dirty.current = true;
+    if (next) autosave.schedule(next);
     projRef.current = next;
     setProject(next);
   };
@@ -318,6 +353,8 @@ export function VideoEditorPage(): ReactNode {
   useEffect(() => {
     const onKey = (e: KeyboardEvent): void => {
       if (!(e.ctrlKey || e.metaKey)) return;
+      if ((e.target as HTMLElement | null)?.closest('dialog[open], [contenteditable="true"]'))
+        return;
       const tag = (e.target as HTMLElement | null)?.tagName;
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
       const k = e.key.toLowerCase();
@@ -346,6 +383,7 @@ export function VideoEditorPage(): ReactNode {
     );
   };
 
+  const currentRenderIdentity = useMemo(() => (project ? renderIdentity(project) : ''), [project]);
   const clips = useMemo(() => project?.clips ?? [], [project]);
   const tracks = useMemo(() => project?.tracks ?? [], [project]);
   const { starts, total } = useMemo(() => layout(clips), [clips]);
@@ -358,41 +396,61 @@ export function VideoEditorPage(): ReactNode {
     if (!at) return;
     const c = clips[at.index];
     if (!c) return;
+    let active = true;
     const t = setTimeout(() => {
       void libraryApi.editFrame(c.path, at.sourceSec).then((u) => {
-        if (u) setFrameUrl(u);
+        if (active && u) {
+          setFrameUrl(u);
+          setFrameStamp(`${c.path}|${at.sourceSec}`);
+        }
       });
     }, 150);
-    return () => clearTimeout(t);
+    return () => {
+      active = false;
+      clearTimeout(t);
+    };
   }, [project, clips, playhead, playing]);
 
   // ----- 프로젝트 동작 -----
   const open = async (id: string): Promise<void> => {
+    const request = ++openRequest.current;
+    const isCurrent = (): boolean => mounted.current && request === openRequest.current;
+    if (!(await autosave.flush())) return;
     const p = await libraryApi.editGet(id);
-    if (!p) return;
-    dirty.current = false;
+    if (!p || !isCurrent()) return;
+    if (!(await autosave.flush()) || !isCurrent()) return;
+    const opened = projRef.current?.id === id ? projRef.current : p;
     hist.current = emptyHistory();
     setHistCount({ u: 0, r: 0 });
-    projRef.current = p;
-    setProject(p);
-    setSelectedClip(p.clips[0]?.id ?? null);
+    projRef.current = opened;
+    setProject(opened);
+    setSelectedClip(opened.clips[0]?.id ?? null);
     setPlayhead(0);
     setRender(null);
     setFrameUrl(null);
     setPlaying(false);
   };
   const createProject = async (): Promise<void> => {
+    if (!(await autosave.flush())) return;
     const p = await libraryApi.editCreate(`프로젝트 ${String(projects.length + 1)}`);
     if (!p) return;
     await refreshList();
     await open(p.id);
   };
   const removeProject = async (): Promise<void> => {
-    if (!project) return;
-    await libraryApi.editDelete(project.id);
-    projRef.current = null;
-    setProject(null);
-    await refreshList();
+    const current = projRef.current;
+    if (!current || !(await autosave.flush())) return;
+    deletingProject.current = current.id;
+    try {
+      const result = await libraryApi.editDelete(current.id);
+      if (!result?.removed) return;
+      autosave.discard();
+      projRef.current = null;
+      setProject(null);
+      await refreshList();
+    } finally {
+      deletingProject.current = null;
+    }
   };
 
   const addClips = async (): Promise<void> => {
@@ -438,12 +496,13 @@ export function VideoEditorPage(): ReactNode {
     }
   };
 
-  const splitAtPlayhead = (): void => {
+  const splitAtPlayhead = (targetId?: string): void => {
     if (!project) return;
     const at = locate(clips, playhead);
     if (!at) return;
     const c = clips[at.index];
     if (!c) return;
+    if (targetId && c.id !== targetId) return;
     const cut = at.sourceSec;
     if (cut - c.inSec < 0.1 || c.outSec - cut < 0.1) {
       notify('error', '분할 지점이 클립 끝에 너무 가깝습니다');
@@ -471,11 +530,7 @@ export function VideoEditorPage(): ReactNode {
   };
   /** 미저장 변경을 먼저 기록한다. 변경이 없거나 기록에 성공하면 true. */
   const flushSave = async (): Promise<boolean> => {
-    const cur = projRef.current;
-    if (!cur || !dirty.current) return true;
-    const saved = await libraryApi.editSave(cur);
-    if (saved) dirty.current = false;
-    return Boolean(saved);
+    return autosave.flush();
   };
   /** 현재 프로젝트를 .kcp 파일로 내보낸다 (원본 미디어는 건드리지 않는다) */
   const saveKcp = async (): Promise<void> => {
@@ -546,40 +601,56 @@ export function VideoEditorPage(): ReactNode {
     saveAs: boolean,
     rangeOpt: TimeRange | null = null,
   ): Promise<void> => {
-    if (!project) return;
-    if (dirty.current) {
-      dirty.current = false;
-      const saved = await libraryApi.editSave(project);
-      if (!saved) return;
-    }
-    let target: { kind: 'suffix'; suffix: string } | { kind: 'path'; path: string } | null = null;
-    if (mode === 'export') {
-      if (saveAs) {
-        const picked = await libraryApi.editPickExportPath(
-          `${project.name}-edit.${project.output.container}`,
-          project.output.container,
-        );
-        if (!picked) return;
-        target = { kind: 'path', path: picked.path };
-      } else {
-        target = { kind: 'suffix', suffix: rangeOpt ? '-range' : '-edit' };
+    if (!project || renderBusy.current) return;
+    renderBusy.current = true;
+    setRenderStarting(true);
+    const projectId = project.id;
+    try {
+      if (!(await flushSave())) return;
+      let target: { kind: 'suffix'; suffix: string } | { kind: 'path'; path: string } | null = null;
+      if (mode === 'export') {
+        if (saveAs) {
+          const picked = await libraryApi.editPickExportPath(
+            `${project.name}-edit.${project.output.container}`,
+            project.output.container,
+          );
+          if (!picked) return;
+          target = { kind: 'path', path: picked.path };
+        } else {
+          target = { kind: 'suffix', suffix: rangeOpt ? '-range' : '-edit' };
+        }
       }
-    }
-    const res = await libraryApi.editRender(project.id, mode, target, rangeOpt);
-    if (res) {
-      setRender({
-        renderId: res.renderId,
-        projectId: project.id,
-        mode,
-        status: 'running',
-        stage: '준비',
-        ratio: null,
-        etaSec: null,
-        outputPath: null,
-        previewId: null,
-        error: null,
-      });
-      setPanel('export');
+      if (!(await flushSave())) return;
+      const snapshot = projRef.current;
+      if (!snapshot || snapshot.id !== projectId) return;
+      const identity = renderIdentity(snapshot);
+      const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(identity));
+      const expectedRevision = Array.from(new Uint8Array(digest), (value) =>
+        value.toString(16).padStart(2, '0'),
+      ).join('');
+      const res = await libraryApi.editRender(projectId, mode, target, rangeOpt, expectedRevision);
+      if (res && mounted.current && projRef.current?.id === projectId) {
+        setRenderSnapshot({ renderId: res.renderId, identity, range: rangeOpt });
+        setRender(
+          renderEvents.current.get(res.renderId) ?? {
+            renderId: res.renderId,
+            projectId: project.id,
+            mode,
+            status: 'running',
+            stage: '준비',
+            ratio: null,
+            etaSec: null,
+            outputPath: null,
+            previewId: null,
+            error: null,
+          },
+        );
+        setPanel('export');
+        setInspectorOpen(true);
+      }
+    } finally {
+      renderBusy.current = false;
+      if (mounted.current) setRenderStarting(false);
     }
   };
 
@@ -661,12 +732,12 @@ export function VideoEditorPage(): ReactNode {
     notify('info', `복사: ${clipLabel(c)}`);
   };
   /** 붙여넣기: 선택한 클립 뒤에 넣는다 (선택이 없으면 맨 뒤) */
-  const pasteClip = (): void => {
+  const pasteClip = (targetId: string | null = selectedClip): void => {
     const src = clipboardRef.current;
     if (!src) return;
     const copy = copyOf(src, () => crypto.randomUUID());
     update((p) => {
-      const i = p.clips.findIndex((c) => c.id === selectedClip);
+      const i = p.clips.findIndex((c) => c.id === targetId);
       const at = i < 0 ? p.clips.length : i + 1;
       const next = [...p.clips];
       next.splice(at, 0, copy);
@@ -675,8 +746,8 @@ export function VideoEditorPage(): ReactNode {
     setSelectedClip(copy.id);
   };
   /** 재생 헤드 위치에서 클립을 프레임 고정 (앞·고정·뒤 세 조각) */
-  const freezeSelected = (): void => {
-    const c = selectedMain();
+  const freezeSelected = (targetId?: string): void => {
+    const c = targetId ? clips.find((c) => c.id === targetId) : selectedMain();
     if (!c) {
       notify('error', '프레임 고정할 클립을 고르세요');
       return;
@@ -710,7 +781,7 @@ export function VideoEditorPage(): ReactNode {
   const zoomFit = (): void => {
     const w = trackBoxRef.current?.clientWidth ?? 0;
     if (total <= 0 || w <= 0) return;
-    setPxPerSec(Math.min(200, Math.max(10, Math.floor((w - 24) / total))));
+    setPxPerSec(fitTimeline(total, w));
   };
   const fullscreenPreview = (): void => {
     const el = previewBoxRef.current;
@@ -723,24 +794,42 @@ export function VideoEditorPage(): ReactNode {
   };
   /** 우클릭 메뉴 항목 */
   const clipMenuEntries = (id: string): MenuEntry[] => {
-    const c = clips.find((x) => x.id === id);
+    const index = clips.findIndex((c) => c.id === id),
+      c = clips[index];
     if (!c) return [];
+    const sourceLocal = (playhead - (starts[index] ?? 0)) * c.speed;
+    const inside = !c.still && sourceLocal >= 0.1 && sourceLocal <= c.outSec - c.inSec - 0.1;
     return [
       { label: '복제', hint: 'Ctrl+D', onSelect: () => duplicateClip(id) },
       { label: '복사', hint: 'Ctrl+C', onSelect: () => copyClip(id) },
+      { label: '붙여넣기', hint: 'Ctrl+V', disabled: !hasClipboard, onSelect: () => pasteClip(id) },
+      { label: '삭제', hint: 'Del', danger: true, onSelect: () => removeClip(id) },
+      { sep: true },
       {
-        label: '붙여넣기',
-        hint: 'Ctrl+V',
-        disabled: !hasClipboard,
-        onSelect: () => pasteClip(),
+        label: '분할',
+        hint: 'S',
+        disabled: !inside || locate(clips, playhead)?.index !== index,
+        onSelect: () => splitAtPlayhead(id),
       },
+      { label: '프레임 고정', hint: 'F', disabled: !inside, onSelect: () => freezeSelected(id) },
+      { label: '기간 편집', onSelect: () => setClipDialog({ id, mode: 'duration' }) },
+      { label: '이름 바꾸기', onSelect: () => setClipDialog({ id, mode: 'rename' }) },
       { sep: true },
-      { label: '분할', hint: 'S · 재생 헤드', onSelect: () => splitAtPlayhead() },
-      { label: '프레임 고정', hint: 'F · 재생 헤드', onSelect: () => freezeSelected() },
-      { label: '이름·길이·페이드 편집', onSelect: () => setPanel('clip') },
-      { sep: true },
-      { label: '삭제', hint: 'Delete', danger: true, onSelect: () => removeClip(id) },
+      {
+        label: '기타 옵션',
+        onSelect: () => {
+          setInspectorOpen(true);
+          setPanel('clip');
+        },
+      },
     ];
+  };
+  const openClipMenu = (id: string, x: number, y: number): void => {
+    setPlaying(false);
+    setSelectedClip(id);
+    setSelTrack(null);
+    setPicked(new Set());
+    setMenu({ x, y, entries: clipMenuEntries(id) });
   };
 
   // ----- 추가 트랙 (모두 실행 취소 가능) -----
@@ -914,7 +1003,13 @@ export function VideoEditorPage(): ReactNode {
     return Math.min(total, Math.max(0, t));
   };
   const snapped = (t: number): number =>
-    snapTime(t, [...boundaryTimes(clips), ...trackBoundaryTimes(tracks)], 6 / pxPerSec);
+    snapEnabled
+      ? snapTime(
+          t,
+          [...boundaryTimes(clips), ...trackBoundaryTimes(tracks)],
+          Math.min(0.25, 6 / pxPerSec),
+        )
+      : t;
   /** 포인터를 붙잡지 않는다. 붙잡으면 클릭이 클립이 아니라 바깥 요소로 가서 선택이 깨진다. */
   const beginDrag = (d: DragState): void => {
     setPlaying(false);
@@ -942,7 +1037,9 @@ export function VideoEditorPage(): ReactNode {
         // 끌고 있는 클립 자신의 경계에는 붙지 않게 뺀다
         const others = tracks.map((t) => ({ ...t, clips: t.clips.filter((c) => c.id !== d.id) }));
         const points = [...boundaryTimes(clips), ...trackBoundaryTimes(others), playhead];
-        const ns = snapTime(d.base.startSec + dx / pxPerSec, points, 6 / pxPerSec);
+        const ns = snapEnabled
+          ? snapTime(d.base.startSec + dx / pxPerSec, points, Math.min(0.25, 6 / pxPerSec))
+          : d.base.startSec + dx / pxPerSec;
         updateTrackClip(d.trackId, d.id, (c) => moveTrackClip(c, ns), `tmove:${d.id}`);
       } else {
         const base = d.base;
@@ -1026,7 +1123,12 @@ export function VideoEditorPage(): ReactNode {
     const onKey = (e: KeyboardEvent): void => {
       const tag = (e.target as HTMLElement | null)?.tagName;
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
-      if (!projRef.current || e.altKey) return;
+      if (
+        !projRef.current ||
+        e.altKey ||
+        (e.target as HTMLElement | null)?.closest('dialog[open], [contenteditable="true"]')
+      )
+        return;
       if (e.ctrlKey || e.metaKey) {
         // 복사·붙여넣기·복제 (실행 취소 Ctrl+Z 는 위의 별도 등록에서 처리한다)
         const ck = e.key.toLowerCase();
@@ -1054,7 +1156,10 @@ export function VideoEditorPage(): ReactNode {
         return;
       }
       if (k === 'ArrowLeft' || k === 'ArrowRight' || k === 'Home' || k === 'End') setPlaying(false);
-      if (k === 'i' || k === 'I') {
+      if (k === 'n' || k === 'N') {
+        e.preventDefault();
+        setSnapEnabled((v) => !v);
+      } else if (k === 'i' || k === 'I') {
         e.preventDefault();
         setInPoint();
       } else if (k === 'o' || k === 'O') {
@@ -1073,10 +1178,10 @@ export function VideoEditorPage(): ReactNode {
         freezeSelected();
       } else if (k === 'ArrowLeft' || k === 'ArrowRight') {
         e.preventDefault();
-        const fps = projRef.current.canvas.fps;
-        const frame = 1 / (typeof fps === 'number' ? fps : 30);
-        const step = (e.shiftKey ? 1 : frame) * (k === 'ArrowLeft' ? -1 : 1);
-        setPlayhead((t) => moveTime(t, total, step));
+        const fps = sequenceFps(projRef.current);
+        setPlayhead((t) =>
+          stepFrame(t, (e.shiftKey ? fps : 1) * (k === 'ArrowLeft' ? -1 : 1), fps, total),
+        );
       } else if (k === 'Home') {
         setPlayhead(0);
       } else if (k === 'End') {
@@ -1089,6 +1194,15 @@ export function VideoEditorPage(): ReactNode {
 
   // 프로젝트를 열 때 디스크에 없는 원본을 확인한다
   const openedId = project?.id ?? null;
+  useEffect(() => {
+    const element = trackBoxRef.current;
+    if (!element) return;
+    const observer = new ResizeObserver(() =>
+      setTimelineView({ left: element.scrollLeft, width: element.clientWidth }),
+    );
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [openedId]);
   useEffect(() => {
     if (openedId === null) return;
     let alive = true;
@@ -1125,12 +1239,20 @@ export function VideoEditorPage(): ReactNode {
                 <button
                   type="button"
                   onClick={() => void open(p.id)}
+                  disabled={p.corrupt}
+                  title={
+                    p.corrupt
+                      ? '손상된 프로젝트입니다. 원본 DB 레코드는 복구를 위해 보존됩니다.'
+                      : undefined
+                  }
                   className="flex w-full items-center justify-between rounded border border-[var(--c-border)] px-3 py-2 text-left hover:bg-[var(--c-surface-2)]"
                 >
                   <span className="font-medium">{p.name}</span>
                   <span className="text-xs text-[var(--c-muted)]">
-                    클립 {p.clipCount}개 · {formatDuration(p.durationSec)} ·{' '}
-                    {new Date(p.updatedAt).toLocaleString('ko-KR')}
+                    {p.corrupt
+                      ? '손상됨 · 원본 보존'
+                      : `클립 ${p.clipCount}개 · ${formatDuration(p.durationSec)}`}{' '}
+                    · {new Date(p.updatedAt).toLocaleString('ko-KR')}
                   </span>
                 </button>
               </li>
@@ -1149,10 +1271,33 @@ export function VideoEditorPage(): ReactNode {
     const clip = track?.clips.find((c) => c.id === selTrack.clipId);
     return track && clip ? { track, clip } : null;
   })();
-  const rendering = render?.status === 'running';
+  const rendering = renderStarting || render?.status === 'running';
+  const previewCurrent =
+    renderSnapshot?.renderId === render?.renderId &&
+    renderSnapshot?.identity === currentRenderIdentity;
 
   return (
-    <div className="flex h-full min-h-0 flex-col text-sm">
+    <div className="video-editor-workspace relative flex h-full min-h-0 flex-col text-sm">
+      {clipDialog &&
+        (() => {
+          const c = clips.find((c) => c.id === clipDialog.id);
+          return c ? (
+            <ClipEditDialog
+              key={clipDialog.id + clipDialog.mode}
+              clip={c}
+              mode={clipDialog.mode}
+              onClose={() => setClipDialog(null)}
+              onApply={(patch) =>
+                update((p) => ({
+                  ...p,
+                  clips: p.clips.map((value) =>
+                    value.id === c.id ? { ...value, ...patch } : value,
+                  ),
+                }))
+              }
+            />
+          ) : null;
+        })()}
       {menu && (
         <ContextMenu x={menu.x} y={menu.y} onClose={() => setMenu(null)} entries={menu.entries} />
       )}
@@ -1175,14 +1320,17 @@ export function VideoEditorPage(): ReactNode {
         </div>
       )}
       {/* 상단 바 */}
-      <div className="flex flex-wrap items-center gap-2 border-b border-[var(--c-border)] px-3 py-2">
+      <div className="editor-topbar">
         <Button
-          onClick={() => {
-            setPlaying(false);
-            projRef.current = null;
-            setProject(null);
-            void refreshList();
-          }}
+          onClick={() =>
+            void (async () => {
+              if (!(await flushSave())) return;
+              setPlaying(false);
+              projRef.current = null;
+              setProject(null);
+              await refreshList();
+            })()
+          }
         >
           ← 프로젝트 목록
         </Button>
@@ -1201,21 +1349,15 @@ export function VideoEditorPage(): ReactNode {
         <Button variant="primary" onClick={() => void addClips()}>
           클립 추가
         </Button>
-        <Button onClick={splitAtPlayhead} disabled={!at}>
-          재생 헤드에서 분할
-        </Button>
-        <Button onClick={() => void saveKcp()} aria-label="프로젝트 파일 저장">
-          .kcp 저장
-        </Button>
         <span className="text-xs text-[var(--c-muted)]">
           전체 {formatDuration(total)} · 클립 {clips.length}개
         </span>
         <div className="ml-auto flex items-center gap-1">
           <Button
-            onClick={() => void startRender('proxy', false)}
+            onClick={() => void startRender('proxy', false, range)}
             disabled={rendering || clips.length === 0}
           >
-            미리보기 렌더링
+            {range ? '선택 구간 렌더 미리보기' : '미리보기 렌더링'}
           </Button>
           <Button
             variant="primary"
@@ -1224,22 +1366,31 @@ export function VideoEditorPage(): ReactNode {
           >
             내보내기
           </Button>
-          <Button
-            onClick={() => void startRender('export', true)}
-            disabled={rendering || clips.length === 0}
-          >
-            다른 이름으로…
-          </Button>
-          <Button
-            onClick={() => void startRender('export', false, range)}
-            disabled={rendering || clips.length === 0 || range === null}
-            aria-label="선택 구간만 내보내기"
-          >
-            구간만 내보내기
-          </Button>
-          <Button variant="danger" onClick={() => void removeProject()}>
-            프로젝트 삭제
-          </Button>
+          <details className="editor-more">
+            <summary>더 보기</summary>
+            <div>
+              {' '}
+              <Button onClick={() => void saveKcp()} aria-label="프로젝트 파일 저장">
+                .kcp 저장
+              </Button>
+              <Button
+                onClick={() => void startRender('export', true)}
+                disabled={rendering || clips.length === 0}
+              >
+                다른 이름으로…
+              </Button>
+              <Button
+                onClick={() => void startRender('export', false, range)}
+                disabled={rendering || clips.length === 0 || range === null}
+                aria-label="선택 구간만 내보내기"
+              >
+                구간만 내보내기
+              </Button>
+              <Button variant="danger" onClick={() => void removeProject()}>
+                프로젝트 삭제
+              </Button>
+            </div>
+          </details>
         </div>
       </div>
 
@@ -1248,8 +1399,28 @@ export function VideoEditorPage(): ReactNode {
         <div className="flex min-w-0 flex-1 flex-col">
           <div
             ref={previewBoxRef}
-            className="relative flex min-h-0 flex-1 items-center justify-center bg-black"
+            onContextMenu={(event) => {
+              if (current) {
+                event.preventDefault();
+                openClipMenu(current.id, event.clientX, event.clientY);
+              }
+            }}
+            className="editor-preview relative flex min-h-0 flex-1 items-center justify-center"
           >
+            {current && (
+              <button
+                className="editor-preview-menu"
+                type="button"
+                aria-label="선택 클립 메뉴 열기"
+                aria-haspopup="menu"
+                onClick={(event) => {
+                  const box = event.currentTarget.getBoundingClientRect();
+                  openClipMenu(current.id, box.left, box.bottom + 8);
+                }}
+              >
+                선택 클립 ⋯
+              </button>
+            )}
             <Button
               className="absolute right-2 top-2 z-30"
               onClick={fullscreenPreview}
@@ -1278,10 +1449,16 @@ export function VideoEditorPage(): ReactNode {
                   근사 미리보기 · 손떨림 보정·선명·노이즈 제거·전환 모양은 내보내기에서만 반영됩니다
                 </span>
               </>
-            ) : render?.status === 'done' && render.previewId ? (
+            ) : render?.status === 'done' && render.previewId && previewCurrent ? (
               <div className="max-h-full w-full max-w-4xl overflow-auto p-2">
                 <MediaPlayer media={{ kind: 'preview', id: render.previewId }} itemId={null} />
                 <p className="mt-1 text-center text-xs text-[var(--c-muted)]">
+                  {renderSnapshot.range && (
+                    <span>
+                      선택 구간 {renderSnapshot.range.startSec.toFixed(3)}–
+                      {renderSnapshot.range.endSec.toFixed(3)}초 ·{' '}
+                    </span>
+                  )}
                   {render.mode === 'proxy'
                     ? '미리보기 렌더 (640px 저화질, 내보내기 결과가 아님)'
                     : `내보내기 결과: ${render.outputPath ?? ''}`}
@@ -1290,7 +1467,7 @@ export function VideoEditorPage(): ReactNode {
                   </Button>
                 </p>
               </div>
-            ) : frameUrl && at ? (
+            ) : frameUrl && at && frameStamp === `${clips[at.index]?.path}|${at.sourceSec}` ? (
               <>
                 <img
                   src={frameUrl}
@@ -1305,14 +1482,68 @@ export function VideoEditorPage(): ReactNode {
               </>
             ) : (
               <span className="text-xs text-[var(--c-muted)]">
-                클립을 추가하면 재생 헤드 시점의 프레임이 보입니다
+                {clips.length
+                  ? '현재 위치의 원본 프레임을 준비하고 있습니다.'
+                  : '클립을 추가하면 재생 헤드 시점의 프레임이 보입니다'}
               </span>
             )}
           </div>
 
+          {render?.status === 'done' && render.previewId && !previewCurrent && (
+            <p role="status" className="px-3 py-2 text-xs text-[var(--c-warn)]">
+              편집 내용이 변경되었습니다. 현재 효과를 확인하려면 렌더 미리보기를 다시 생성하세요.
+            </p>
+          )}
+          <details className="editor-precision">
+            <summary>정밀 편집 도구 · 타임코드 / 슬립 / 롤링</summary>
+            <PrecisionEditBar
+              fps={sequenceFps(project)}
+              position={playhead}
+              total={total}
+              selected={!!current && !selTrack}
+              snap={snapEnabled}
+              onSnap={() => setSnapEnabled((v) => !v)}
+              onSeek={(value) => {
+                setPlaying(false);
+                setPlayhead(value);
+              }}
+              onStep={(frames) => {
+                setPlaying(false);
+                setPlayhead((t) => stepFrame(t, frames, sequenceFps(project), total));
+              }}
+              onEdit={(mode, frames) => {
+                const cur = projRef.current;
+                if (!cur || !selectedClip || selTrack) return;
+                const result = precisionEdit(
+                  cur.clips,
+                  selectedClip,
+                  mode,
+                  frames,
+                  sequenceFps(cur),
+                );
+                if (result.reason) {
+                  notify('info', result.reason);
+                  return;
+                }
+                setPlaying(false);
+                update((p) => ({ ...p, clips: result.clips }));
+                notify(
+                  'info',
+                  (mode === 'slip' ? '슬립' : '롤링') + ' ' + String(result.frames) + '프레임 적용',
+                );
+              }}
+            />
+          </details>
           {/* 타임라인 */}
-          <div className="border-t border-[var(--c-border)] p-2">
-            <div className="mb-1 flex items-center gap-2 text-xs">
+          <div className="editor-timeline">
+            <div className="mb-1 flex flex-wrap items-center gap-2 text-xs">
+              <Button
+                onClick={() => splitAtPlayhead()}
+                disabled={!at}
+                aria-label="재생 헤드에서 분할"
+              >
+                ✂ 분할 <small>S</small>
+              </Button>
               <Button
                 variant={playing ? 'primary' : 'ghost'}
                 aria-label={playing ? '미리보기 정지' : '미리보기 재생'}
@@ -1363,18 +1594,22 @@ export function VideoEditorPage(): ReactNode {
                 <input
                   type="range"
                   aria-label="타임라인 확대"
-                  min={10}
-                  max={200}
-                  value={pxPerSec}
-                  onChange={(e) => setPxPerSec(Number(e.target.value))}
+                  min={-3}
+                  max={Math.log10(200)}
+                  step={0.01}
+                  value={Math.log10(pxPerSec)}
+                  onChange={(e) => setPxPerSec(10 ** Number(e.target.value))}
                 />
               </label>
             </div>
             {selClip && (
-              <FilmStrip
-                key={`${selClip.path}|${selClip.inSec}|${selClip.outSec}`}
-                clip={selClip}
-              />
+              <details className="editor-filmstrip">
+                <summary>선택 클립 필름스트립</summary>
+                <FilmStrip
+                  key={`${selClip.path}|${selClip.inSec}|${selClip.outSec}`}
+                  clip={selClip}
+                />
+              </details>
             )}
             {/* 구간 도구 */}
             <div className="mb-1 flex flex-wrap items-center gap-2 text-xs">
@@ -1420,7 +1655,13 @@ export function VideoEditorPage(): ReactNode {
             </div>
             <div
               ref={trackBoxRef}
-              className="overflow-x-auto rounded border border-[var(--c-border)] bg-[var(--c-surface-2)]"
+              onScroll={(event) =>
+                setTimelineView({
+                  left: event.currentTarget.scrollLeft,
+                  width: event.currentTarget.clientWidth,
+                })
+              }
+              className="editor-timeline-scroll rounded border border-[var(--c-border)] bg-[var(--c-surface-2)]"
               role="group"
               aria-label="타임라인 편집 영역"
             >
@@ -1438,15 +1679,17 @@ export function VideoEditorPage(): ReactNode {
                     beginDrag({ kind: 'range', anchorSec: t, startX: e.clientX, moved: false });
                   }}
                 >
-                  {rulerTicks(total, pxPerSec).map((t) => (
-                    <span
-                      key={t}
-                      className="absolute top-0 h-full border-l border-[var(--c-border)] pl-0.5"
-                      style={{ left: t * pxPerSec }}
-                    >
-                      {formatDuration(t)}
-                    </span>
-                  ))}
+                  {timelineTicks(total, pxPerSec, timelineView.left, timelineView.width).map(
+                    (t) => (
+                      <span
+                        key={t}
+                        className="absolute top-0 h-full border-l border-[var(--c-border)] pl-0.5"
+                        style={{ left: t * pxPerSec }}
+                      >
+                        {formatDuration(t)}
+                      </span>
+                    ),
+                  )}
                 </div>
                 {/* 트랙: 빈 곳을 누르면 재생 헤드가 움직이고, 여기에 놓은 클립은 순서가 바뀐다 */}
                 <div
@@ -1478,6 +1721,7 @@ export function VideoEditorPage(): ReactNode {
                       <div
                         key={c.id}
                         role="listitem"
+                        tabIndex={0}
                         aria-label={`클립 ${String(i + 1)}: ${c.fileName}`}
                         aria-selected={active}
                         draggable
@@ -1496,15 +1740,19 @@ export function VideoEditorPage(): ReactNode {
                         }}
                         onContextMenu={(e) => {
                           e.preventDefault();
-                          setSelectedClip(c.id);
-                          setPicked(new Set());
-                          setSelTrack(null);
-                          setMenu({
-                            x: e.clientX,
-                            y: e.clientY,
-                            entries: clipMenuEntries(c.id),
-                          });
+                          e.stopPropagation();
+                          e.currentTarget.focus();
+                          openClipMenu(c.id, e.clientX, e.clientY);
                         }}
+                        onKeyDown={(e) => {
+                          if (e.key === 'ContextMenu' || (e.shiftKey && e.key === 'F10')) {
+                            e.preventDefault();
+                            e.stopPropagation();
+                            const box = e.currentTarget.getBoundingClientRect();
+                            openClipMenu(c.id, box.left + 12, box.bottom);
+                          }
+                        }}
+                        data-selected={active}
                         onClick={(e) => {
                           if (e.ctrlKey || e.metaKey) {
                             setPicked((prev) => {
@@ -1644,7 +1892,7 @@ export function VideoEditorPage(): ReactNode {
                   />
                 )}
                 <div
-                  className="pointer-events-none absolute bottom-0 top-0 z-30 w-0.5 bg-[var(--c-danger)]"
+                  className="editor-playhead-marker pointer-events-none absolute bottom-0 top-0 z-30 w-0.5"
                   style={{ left: Math.min(playhead, total) * pxPerSec }}
                   aria-hidden
                 />
@@ -1654,10 +1902,7 @@ export function VideoEditorPage(): ReactNode {
         </div>
 
         {/* 오른쪽 속성 */}
-        <aside
-          className="w-80 shrink-0 overflow-auto border-l border-[var(--c-border)] p-3"
-          aria-label="편집 속성"
-        >
+        <aside className="editor-properties" data-open={inspectorOpen} aria-label="편집 속성">
           <div className="mb-2 flex gap-1 text-xs" role="tablist">
             {(
               [
@@ -1751,6 +1996,28 @@ export function VideoEditorPage(): ReactNode {
             />
           )}
         </aside>
+        <nav className="editor-property-rail" aria-label="편집 패널">
+          {(
+            [
+              ['clip', '클립·효과'],
+              ['project', '프로젝트'],
+              ['export', '출력·진행'],
+            ] as const
+          ).map(([id, label]) => (
+            <button
+              key={id}
+              type="button"
+              aria-label={label + ' 패널 열기'}
+              aria-pressed={inspectorOpen && panel === id}
+              onClick={() => {
+                setInspectorOpen(!(inspectorOpen && panel === id));
+                setPanel(id);
+              }}
+            >
+              {label}
+            </button>
+          ))}
+        </nav>
       </div>
     </div>
   );

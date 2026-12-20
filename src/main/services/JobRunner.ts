@@ -287,7 +287,7 @@ export class JobRunner {
         ctx.inputPath,
         ctx.reservedOutputs,
       );
-      finalizeFile(tempPath, finalPath);
+      await finalizeFile(tempPath, finalPath);
       ctx.callbacks.onTempOutput(null, tempDir);
       this.logger.info('finalized', {
         jobId,

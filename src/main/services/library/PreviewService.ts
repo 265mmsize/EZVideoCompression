@@ -126,7 +126,7 @@ export function judgeCapability(m: {
   if (!containerOk) {
     return {
       direct: false,
-      reason: `${ext.toUpperCase()} 컨테이너는 직접 재생이 보장되지 않습니다. 프레임 보기 또는 미리보기 변환본을 사용하세요.`,
+      reason: `${ext.toUpperCase()} 컨테이너는 브라우저 미리보기의 직접 재생 대상이 아닙니다. Windows에서는 위의 ‘고급 플레이어로 재생’을 사용하세요. 프레임 보기 또는 미리보기 변환본도 사용할 수 있습니다.`,
       audioPlayable,
       mime,
     };

@@ -1,0 +1,21 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType><UseWPF>true</UseWPF>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <AssemblyName>HongsPlayer</AssemblyName>
+    <RootNamespace>NextPlayer.Desktop</RootNamespace>
+    <Product>HongsPlayer</Product>
+    <AssemblyTitle>HongsPlayer</AssemblyTitle>
+    <Version>0.2.11</Version>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../NextPlayer.Application/NextPlayer.Application.csproj" />
+    <ProjectReference Include="../NextPlayer.Infrastructure/NextPlayer.Infrastructure.csproj" />
+    <ProjectReference Include="../NextPlayer.AI/NextPlayer.AI.csproj" />
+    <PackageReference Include="CommunityToolkit.Mvvm" />
+    <PackageReference Include="Microsoft.Extensions.DependencyInjection" />
+    <PackageReference Include="LibVLCSharp.WPF" />
+    <PackageReference Include="VideoLAN.LibVLC.Windows" />
+    <PackageReference Include="Serilog.Sinks.File" />
+  </ItemGroup>
+</Project>

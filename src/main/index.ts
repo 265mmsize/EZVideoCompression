@@ -1,3 +1,9 @@
+import { CaptureWorkspaceService } from './services/image/CaptureWorkspaceService';
+import type { CaptureSettings } from '../shared/capture';
+import { AnnotationRenderer } from './services/image/AnnotationRenderer';
+import { isDspRadioStream } from '../shared/music';
+import { MusicFiles } from './services/MusicFiles';
+import { OnlineBrowser } from './services/OnlineBrowser';
 /**
  * Electron 메인 프로세스 진입점.
  *
@@ -5,10 +11,23 @@
  * 영상 처리 로직은 여기에 두지 않는다 (src/main/services 에서 Electron 없이 테스트한다).
  */
 import path from 'node:path';
-import { pathToFileURL } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { Readable } from 'node:stream';
 import fs from 'node:fs';
-import { app, BrowserWindow, dialog, protocol, session, shell, type FileFilter } from 'electron';
+import {
+  app,
+  globalShortcut,
+  Tray,
+  Menu,
+  nativeImage,
+  BrowserWindow,
+  dialog,
+  protocol,
+  session,
+  safeStorage,
+  type FileFilter,
+} from 'electron';
+import { loginNas } from './platform/nasLogin';
 import {
   MEDIA_SCHEME,
   planMediaResponse,
@@ -16,13 +35,31 @@ import {
 } from './services/library/MediaTokenRegistry';
 import { ScreenCaptureService } from './services/image/ScreenCaptureService';
 import { createServices, type AppServices } from './container';
-import { EMBED_REFERER, isYouTubeRequest } from './services/youtube/youtubePolicy';
+import {
+  EMBED_REFERER,
+  isYouTubeRequest,
+  isYouTubeEmbedRequest,
+} from './services/youtube/youtubePolicy';
 import { registerIpc, type DialogPort } from './ipc/registerIpc';
 import { CHANNEL_NAMES, type EventChannel } from '../shared/contracts/ipc';
+import { AuthService } from './services/AuthService';
+import type { AuthStatus } from '../shared/auth';
+import type { PlayerStatus } from '../shared/types/domain';
 
 const isDev = !app.isPackaged;
 let services: AppServices | null = null;
 let mainWindow: BrowserWindow | null = null;
+let auth: AuthService | null = null;
+let musicFiles: MusicFiles | null = null;
+let captureWorkspace: CaptureWorkspaceService | null = null;
+let captureService: ScreenCaptureService | null = null;
+let captureShortcut: string | null = null;
+let captureTray: Tray | null = null;
+const onlineBrowser = new OnlineBrowser(
+  () => mainWindow,
+  () => !!auth?.canRead() && mainWindowView === 'workspace',
+);
+let mainWindowView: AuthStatus['view'] = 'workspace';
 
 const VIDEO_FILTER: FileFilter = {
   name: '영상 파일',
@@ -67,6 +104,7 @@ if (!app.requestSingleInstanceLock()) {
   app.quit();
 } else {
   app.on('second-instance', () => {
+    if (auth && mainWindowView !== auth.status().view) return;
     if (mainWindow) {
       if (mainWindow.isMinimized()) mainWindow.restore();
       mainWindow.focus();
@@ -83,21 +121,175 @@ function bundledBinDir(): string | null {
 }
 
 function emit(channel: EventChannel, payload: unknown): void {
+  const privateEvent = channel !== 'auth:changed';
+  if (privateEvent && (!auth?.canRead() || mainWindowView !== 'workspace')) return;
+  if (channel === 'player:changed' && mainWindow && !mainWindow.isDestroyed()) {
+    // The renderer drives text captions while the separate native window is in front.
+    const throttle = !(payload as PlayerStatus).running;
+    if (mainWindow.webContents.getBackgroundThrottling() !== throttle)
+      mainWindow.webContents.setBackgroundThrottling(throttle);
+  }
   for (const win of BrowserWindow.getAllWindows()) {
+    // During replacement the previous cover/lock window can still exist briefly.
+    if (privateEvent && win !== mainWindow) continue;
     if (!win.isDestroyed()) win.webContents.send(channel, payload);
   }
 }
 
+const annotationRenderer = new AnnotationRenderer(
+  () => auth?.canRead() ?? false,
+  () => auth?.epoch ?? 0,
+);
+app.on('before-quit', () => annotationRenderer.cancel());
+
 function bootstrap(): void {
+  auth = new AuthService(
+    path.join(app.getPath('userData'), 'privacy-lock.json'),
+    (state, transition) => {
+      emit('auth:changed', state);
+      if (!transition) return;
+      void onlineBrowser.reset();
+      musicFiles?.clear();
+      services?.audioEditor.clear();
+      services?.imageEdit.cancel();
+      annotationRenderer.cancel();
+      captureService?.cancel();
+      captureWorkspace?.cancel();
+      const epoch = auth?.epoch;
+      mainWindow?.webContents.setAudioMuted(true);
+      mainWindow?.hide();
+      const s = services;
+      void Promise.allSettled(s ? [s.player.close(), s.nativePlayer.stop()] : []).then(() => {
+        if (!closing && auth?.epoch === epoch) createWindow();
+      });
+    },
+  );
   services = createServices({
+    renderAnnotations: annotationRenderer.render,
+    appVersion: app.getVersion(),
+    nasCredentials: {
+      canAccess: () => auth?.canRead() ?? false,
+      available: async () =>
+        process.platform === 'win32' && (await safeStorage.isAsyncEncryptionAvailable()),
+      encrypt: (value) => safeStorage.encryptStringAsync(value),
+      decrypt: async (value) => (await safeStorage.decryptStringAsync(value)).result,
+      connect: loginNas,
+    },
+    canAccess: () => auth?.canRead() ?? false,
+    accessVersion: () => auth?.epoch ?? 0,
     userDataDir: app.getPath('userData'),
+    nextPlayerDir: app.isPackaged
+      ? path.join(process.resourcesPath, 'nextplayer')
+      : path.resolve(__dirname, '../nextplayer'),
     bundledBinDir: bundledBinDir(),
+    nativePlayerDir: app.isPackaged
+      ? path.join(process.resourcesPath, 'native', 'potx')
+      : path.resolve(__dirname, '../native'),
     exeSuffix: process.platform === 'win32' ? '.exe' : '',
     emit,
     echoLogs: isDev,
   });
 
+  musicFiles = new MusicFiles(services.tokens, services.player);
   const dialogs: DialogPort = {
+    pickAudioEdit: async () => {
+      const options: Electron.OpenDialogOptions = {
+        title: '편집할 음성·오디오 또는 영상 열기',
+        properties: ['openFile'],
+        filters: [
+          {
+            name: '오디오·영상',
+            extensions: [
+              'wav',
+              'flac',
+              'mp3',
+              'm4a',
+              'aac',
+              'ogg',
+              'opus',
+              'wma',
+              'mp4',
+              'mkv',
+              'mov',
+              'webm',
+            ],
+          },
+          { name: '모든 파일', extensions: ['*'] },
+        ],
+      };
+      const result = mainWindow
+        ? await dialog.showOpenDialog(mainWindow, options)
+        : await dialog.showOpenDialog(options);
+      return result.canceled ? null : (result.filePaths[0] ?? null);
+    },
+    saveAudioEdit: async (name) => {
+      const options: Electron.SaveDialogOptions = {
+        title: '편집한 오디오를 새 WAV로 저장',
+        defaultPath: name,
+        filters: [{ name: 'WAV PCM16', extensions: ['wav'] }],
+      };
+      const result = mainWindow
+        ? await dialog.showSaveDialog(mainWindow, options)
+        : await dialog.showSaveDialog(options);
+      return result.canceled ? null : result.filePath;
+    },
+    pickMusicFolder: async () => {
+      const options: Electron.OpenDialogOptions = {
+        title: '음악 폴더 추가 · 하위 폴더 포함',
+        properties: ['openDirectory', 'dontAddToRecent'],
+      };
+      const result = mainWindow
+        ? await dialog.showOpenDialog(mainWindow, options)
+        : await dialog.showOpenDialog(options);
+      return result.canceled ? null : (result.filePaths[0] ?? null);
+    },
+    pickMusicFiles: async () => {
+      const options: Electron.OpenDialogOptions = {
+        title: '음악 파일 열기',
+        properties: ['openFile', 'multiSelections'],
+        filters: [
+          {
+            name: '음악 파일',
+            extensions: ['mp3', 'm4a', 'aac', 'wav', 'flac', 'ogg', 'opus', 'wma'],
+          },
+        ],
+      };
+      const result = mainWindow
+        ? await dialog.showOpenDialog(mainWindow, options)
+        : await dialog.showOpenDialog(options);
+      return result.canceled ? null : result.filePaths;
+    },
+    pickMoviePoster: async () => {
+      const options: Electron.OpenDialogOptions = {
+        title: '영화 포스터 선택',
+        properties: ['openFile'],
+        filters: [{ name: '포스터 이미지', extensions: ['jpg', 'jpeg', 'png', 'webp'] }],
+      };
+      const result = mainWindow
+        ? await dialog.showOpenDialog(mainWindow, options)
+        : await dialog.showOpenDialog(options);
+      return result.canceled ? null : (result.filePaths[0] ?? null);
+    },
+    pickNasDestination: async () => {
+      const options: Electron.OpenDialogOptions = {
+        title: 'NAS 파일을 내려받을 폴더 선택',
+        properties: ['openDirectory'],
+      };
+      const result = mainWindow
+        ? await dialog.showOpenDialog(mainWindow, options)
+        : await dialog.showOpenDialog(options);
+      return result.canceled ? null : (result.filePaths[0] ?? null);
+    },
+    pickNasFiles: async () => {
+      const options: Electron.OpenDialogOptions = {
+        title: 'NAS로 업로드할 파일 선택',
+        properties: ['openFile', 'multiSelections'],
+      };
+      const result = mainWindow
+        ? await dialog.showOpenDialog(mainWindow, options)
+        : await dialog.showOpenDialog(options);
+      return result.canceled ? null : result.filePaths;
+    },
     pickFiles: async () => {
       const options: Electron.OpenDialogOptions = {
         title: '영상 파일 선택',
@@ -287,7 +479,9 @@ function bootstrap(): void {
   };
 
   const capture = new ScreenCaptureService({
-    dir: path.join(app.getPath('pictures'), 'VideoSlim 캡처'),
+    dir: path.join(app.getPath('userData'), 'capture-workspace', 'raw'),
+    canAccess: () => auth?.canRead() ?? false,
+    epoch: () => auth?.epoch ?? 0,
     logger: services.logger,
     hideApp: () => {
       if (mainWindow && !mainWindow.isMinimized()) mainWindow.minimize();
@@ -298,7 +492,98 @@ function bootstrap(): void {
     },
   });
 
+  captureService = capture;
+  const configureCaptureShortcut = (settings: CaptureSettings, explicit = false): boolean => {
+    if (captureTray) {
+      captureTray.destroy();
+      captureTray = null;
+    }
+    if (settings.tray) {
+      captureTray = new Tray(windowIconPath() ?? nativeImage.createEmpty());
+      captureTray.setToolTip('VideoSlim Desktop');
+      const show = () => {
+        mainWindow?.show();
+        if (mainWindow?.isMinimized()) mainWindow.restore();
+        mainWindow?.focus();
+      };
+      captureTray.on('double-click', show);
+      captureTray.setContextMenu(
+        Menu.buildFromTemplate([
+          { label: 'VideoSlim 열기', click: show },
+          { type: 'separator' },
+          { label: '종료', click: () => app.quit() },
+        ]),
+      );
+    }
+    if (app.isPackaged && (explicit || settings.startup))
+      app.setLoginItemSettings({ openAtLogin: settings.startup });
+    if (captureShortcut) {
+      globalShortcut.unregister(captureShortcut);
+      captureShortcut = null;
+    }
+    if (settings.shortcut === 'off') return false;
+    const active = globalShortcut.register(settings.shortcut, () => {
+      if (!auth?.canRead() || mainWindowView !== 'workspace') return;
+      void (async () => {
+        const kind =
+          settings.options.mode === 'unit' || settings.options.mode === 'scroll'
+            ? 'window'
+            : 'screen';
+        if (kind === 'window') {
+          mainWindow?.show();
+          if (mainWindow?.isMinimized()) mainWindow.restore();
+          mainWindow?.focus();
+          emit('capture:requested', undefined);
+          return;
+        }
+        const source = (await capture.sources()).find((s) => s.kind === kind);
+        if (!source) return;
+        const result = await capture.take(
+          source.id,
+          settings.delaySec,
+          settings.hideApp,
+          settings.options,
+        );
+        await captureWorkspace?.add(result);
+        emit('capture:completed', result.path);
+      })().catch((error: unknown) =>
+        services?.logger.warn('capture shortcut failed', { error: String(error) }),
+      );
+    });
+    if (active) captureShortcut = settings.shortcut;
+    return active;
+  };
+  const workspace = new CaptureWorkspaceService({
+    dir: path.join(app.getPath('userData'), 'capture-workspace'),
+    images: services.imageEdit,
+    canAccess: () => auth?.canRead() ?? false,
+    epoch: () => auth?.epoch ?? 0,
+    pickFolder: async () => {
+      const res = await dialog.showOpenDialog({
+        title: '캡처 저장 폴더',
+        properties: ['openDirectory', 'createDirectory'],
+      });
+      return res.canceled ? null : (res.filePaths[0] ?? null);
+    },
+    shortcut: (settings) => configureCaptureShortcut(settings, true),
+  });
+  captureWorkspace = workspace;
+  configureCaptureShortcut(workspace.preferences);
+  app.on('before-quit', () => {
+    capture.cancel();
+    captureWorkspace?.cancel();
+    if (captureShortcut) globalShortcut.unregister(captureShortcut);
+  });
+
   registerIpc({
+    music: musicFiles,
+    onlineBrowser: (command) => onlineBrowser.command(command),
+    auth,
+    trustedSender: (event, channel) =>
+      !!mainWindow &&
+      event.sender === mainWindow.webContents &&
+      event.senderFrame === mainWindow.webContents.mainFrame &&
+      (channel.startsWith('auth:') || mainWindowView === auth?.status().view),
     services,
     dialogs,
     windowCtl: {
@@ -310,7 +595,15 @@ function bootstrap(): void {
     },
     capture: {
       sources: () => capture.sources(),
-      take: (id, delay, hide) => capture.take(id, delay, hide),
+      take: async (id, delay, hide, options) => {
+        const result = await capture.take(id, delay, hide, options);
+        await workspace.add(result);
+        return result;
+      },
+      workspace: (command) => {
+        if (command.action === 'cancel') capture.cancel();
+        return workspace.command(command);
+      },
     },
     appVersion: app.getVersion(),
     isPackaged: app.isPackaged,
@@ -332,6 +625,8 @@ function bootstrap(): void {
  */
 function installMediaProtocol(s: AppServices): void {
   protocol.handle(MEDIA_SCHEME, (request) => {
+    if (!auth?.canRead())
+      return new Response('locked', { status: 403, headers: { 'Cache-Control': 'no-store' } });
     // 교차 출처(CORS) 미디어 요청의 사전 점검: Range 헤더를 허용한다
     if (request.method === 'OPTIONS') {
       return new Response(null, {
@@ -369,7 +664,9 @@ function installMediaProtocol(s: AppServices): void {
 }
 
 function createWindow(): void {
-  mainWindow = new BrowserWindow({
+  const previous = mainWindow;
+  const view = auth?.status().view ?? 'workspace';
+  const window = new BrowserWindow({
     width: 1280,
     height: 820,
     minWidth: 960,
@@ -380,6 +677,9 @@ function createWindow(): void {
     backgroundColor: '#f8fafc',
     show: false,
     webPreferences: {
+      ...(view === 'workspace'
+        ? {}
+        : { partition: view === 'locked' ? 'videoslim-lock' : 'videoslim-cover' }),
       preload: path.join(__dirname, '../preload/index.js'),
       // 보안 기본값: 격리 컨텍스트, 샌드박스, Node 통합 비활성화
       contextIsolation: true,
@@ -388,19 +688,35 @@ function createWindow(): void {
       webSecurity: true,
       allowRunningInsecureContent: false,
       experimentalFeatures: false,
+      backgroundThrottling: view !== 'workspace' || !services?.player.status().running,
     },
   });
+  mainWindow = window;
+  mainWindowView = view;
+  if (view !== 'workspace') installSecurityPolicy(window.webContents.session, true);
 
-  mainWindow.once('ready-to-show', () => mainWindow?.show());
-  mainWindow.on('closed', () => {
-    mainWindow = null;
+  window.once('ready-to-show', () => {
+    if (mainWindow === window) window.show();
+    previous?.close();
+  });
+  window.on('close', (event) => {
+    if (
+      !closing &&
+      window === mainWindow &&
+      captureTray &&
+      captureWorkspace?.preferences.closeToTray
+    ) {
+      event.preventDefault();
+      window.hide();
+    }
+  });
+  window.on('closed', () => {
+    if (mainWindow === window) void onlineBrowser.reset();
+    if (mainWindow === window) mainWindow = null;
   });
 
   // 외부 탐색과 새 창을 막는다. 열 필요가 있는 외부 주소는 시스템 브라우저로만 연다.
-  mainWindow.webContents.setWindowOpenHandler(({ url }) => {
-    if (/^https?:\/\//.test(url)) void shell.openExternal(url);
-    return { action: 'deny' };
-  });
+  mainWindow.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   mainWindow.webContents.on('will-navigate', (event, url) => {
     if (!isAllowedAppUrl(url)) event.preventDefault();
   });
@@ -433,8 +749,7 @@ function rendererFileUrl(): string {
 }
 
 /** 세션 단위 정책: 권한 요청 거부, 외부 리소스 로드 차단(오프라인 원칙) */
-function installSecurityPolicy(): void {
-  const ses = session.defaultSession;
+function installSecurityPolicy(ses = session.defaultSession, restricted = false): void {
   // 전체 화면(미리보기 전체 화면)만 허용하고, 나머지 권한은 모두 거부한다
   ses.setPermissionRequestHandler((_wc, permission, callback) =>
     callback(permission === 'fullscreen'),
@@ -442,24 +757,42 @@ function installSecurityPolicy(): void {
   ses.setPermissionCheckHandler((_wc, permission) => permission === 'fullscreen');
   ses.webRequest.onBeforeRequest((details, callback) => {
     const local =
-      details.url.startsWith('file://') ||
-      details.url.startsWith(`${MEDIA_SCHEME}://`) ||
+      (restricted ? isRendererResource(details.url) : details.url.startsWith('file://')) ||
+      (!restricted && !!auth?.canRead() && details.url.startsWith(`${MEDIA_SCHEME}://`)) ||
       details.url.startsWith('devtools://') ||
       (process.env['ELECTRON_RENDERER_URL'] !== undefined &&
         details.url.startsWith(process.env['ELECTRON_RENDERER_URL']));
     // 유튜브 임베드는 설정에서 켠 경우에만 허용한다 (기본 꺼짐). 설정은 유튜브 요청일 때만 읽는다.
     const youtube =
+      !restricted &&
+      !!auth?.canRead() &&
       !local &&
       isYouTubeRequest(details.url) &&
       (services?.settings.get().youtubeEmbedEnabled ?? false);
-    callback({ cancel: !(local || youtube) });
+    const radio =
+      !restricted &&
+      !!auth?.canRead() &&
+      details.resourceType === 'media' &&
+      isDspRadioStream(details.url);
+    callback({ cancel: !(local || youtube || radio) });
   });
   // 유튜브 플레이어 요청에 Referer 를 붙인다 (file:// 앱에서 임베드가 거부되는 것을 막는다)
   ses.webRequest.onBeforeSendHeaders((details, callback) => {
     const headers = { ...details.requestHeaders };
-    if (isYouTubeRequest(details.url)) headers['Referer'] = EMBED_REFERER;
+    if (isYouTubeEmbedRequest(details.url) && details.resourceType === 'subFrame')
+      headers['Referer'] = EMBED_REFERER;
     callback({ requestHeaders: headers });
   });
+}
+
+function isRendererResource(url: string): boolean {
+  try {
+    const file = fileURLToPath(url);
+    const relative = path.relative(path.resolve(__dirname, '../renderer'), path.resolve(file));
+    return relative !== '..' && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative);
+  } catch {
+    return false;
+  }
 }
 
 app.on('window-all-closed', () => {
@@ -476,6 +809,10 @@ app.on('before-quit', (event) => {
   // 실행 중 작업을 정리한 뒤 종료한다
   event.preventDefault();
   closing = true;
+  captureTray?.destroy();
+  captureTray = null;
+  musicFiles?.clear();
+  void onlineBrowser.reset();
   const s = services;
   void s.close().finally(() => {
     services = null;

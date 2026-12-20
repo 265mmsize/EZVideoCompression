@@ -216,5 +216,12 @@ test('트랙과 키프레임이 들어간 프로젝트를 내보낸다', async (
     ],
     { encoding: 'utf8' },
   );
-  expect(probe.stdout.trim().split('\n').sort()).toEqual(['audio', 'video']);
+  expect(probe.status).toBe(0);
+  expect(
+    probe.stdout
+      .trim()
+      .split(/\r?\n/)
+      .map((line) => line.trim())
+      .sort(),
+  ).toEqual(['audio', 'video']);
 });

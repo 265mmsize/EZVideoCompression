@@ -1,0 +1,245 @@
+﻿[
+    {
+        "id":  "CommunityToolkit.Mvvm",
+        "version":  "8.4.2",
+        "license":  "MIT",
+        "licenseType":  "expression",
+        "licenseUrl":  "https://licenses.nuget.org/MIT",
+        "packageUrl":  "https://www.nuget.org/packages/CommunityToolkit.Mvvm/8.4.2",
+        "contentHash":  "WadCzGEc2U+3e20avRLng4qNtt4zoOGWrdUISqJWrHe3/FSnrYjuM5Sb4yQb09LhkBXrrI4Zt3dLKgRMbItsrg=="
+    },
+    {
+        "id":  "LibVLCSharp",
+        "version":  "3.10.2",
+        "license":  "LGPL-2.1-or-later",
+        "licenseType":  "expression",
+        "licenseUrl":  "https://licenses.nuget.org/LGPL-2.1-or-later",
+        "packageUrl":  "https://www.nuget.org/packages/LibVLCSharp/3.10.2",
+        "contentHash":  "WNLHBIK5QcOH0kNGBGupKC9Ds3hksPthHyp6ueE8zG5Hy/6EBwAU0BbMqukBCdLatCOY+V9DYHDwSVSXSmPGSA=="
+    },
+    {
+        "id":  "LibVLCSharp.WPF",
+        "version":  "3.10.2",
+        "license":  "LGPL-2.1-or-later",
+        "licenseType":  "expression",
+        "licenseUrl":  "https://licenses.nuget.org/LGPL-2.1-or-later",
+        "packageUrl":  "https://www.nuget.org/packages/LibVLCSharp.WPF/3.10.2",
+        "contentHash":  "jV7ThQIwaQxuLPLNWb1z7+qOGh6ctg/lBF5hVPfu+s+xI5HvtFEvCiYb8a88rEEd/g5WI/Llhy7ipeicAL5gsw=="
+    },
+    {
+        "id":  "Microsoft.Data.Sqlite.Core",
+        "version":  "10.0.15",
+        "license":  "MIT",
+        "licenseType":  "expression",
+        "licenseUrl":  "https://licenses.nuget.org/MIT",
+        "packageUrl":  "https://www.nuget.org/packages/Microsoft.Data.Sqlite.Core/10.0.15",
+        "contentHash":  "mjDz/zleAF78J1KRN9FludN2bzbsMWoXYSLVcawADle7RBhZYpFZYivGRvbvlH/RtXT/gjO0yhG99tzdFiET+A=="
+    },
+    {
+        "id":  "Microsoft.EntityFrameworkCore",
+        "version":  "10.0.15",
+        "license":  "MIT",
+        "licenseType":  "expression",
+        "licenseUrl":  "https://licenses.nuget.org/MIT",
+        "packageUrl":  "https://www.nuget.org/packages/Microsoft.EntityFrameworkCore/10.0.15",
+        "contentHash":  "cp0ocqFrk6SXPy5xAI4gf2RlTk7jO4LcybDGWKp5F5zjPKyn2fEulElXIrCWreQFe8/4u01xoVhscrabhOOnhw=="
+    },
+    {
+        "id":  "Microsoft.EntityFrameworkCore.Abstractions",
+        "version":  "10.0.15",
+        "license":  "MIT",
+        "licenseType":  "expression",
+        "licenseUrl":  "https://licenses.nuget.org/MIT",
+        "packageUrl":  "https://www.nuget.org/packages/Microsoft.EntityFrameworkCore.Abstractions/10.0.15",
+        "contentHash":  "aLHlTnngp1CcWF5gWbqNwcfROjINCaQVKoySCFpl8O/EQaCdvtW+miv9KoSpKDtWIN+W7lZ8yr4KnbK3hp9oYQ=="
+    },
+    {
+        "id":  "Microsoft.EntityFrameworkCore.Analyzers",
+        "version":  "10.0.15",
+        "license":  "MIT",
+        "licenseType":  "expression",
+        "licenseUrl":  "https://licenses.nuget.org/MIT",
+        "packageUrl":  "https://www.nuget.org/packages/Microsoft.EntityFrameworkCore.Analyzers/10.0.15",
+        "contentHash":  "13C007jEmO1JVsoJ+Vvn0AzOaR5bpGsDsaOB9nQt6denQR8hmv1eWmQ0qGarvz+1Zu5b511uF74A90BQigdYHA=="
+    },
+    {
+        "id":  "Microsoft.EntityFrameworkCore.Relational",
+        "version":  "10.0.15",
+        "license":  "MIT",
+        "licenseType":  "expression",
+        "licenseUrl":  "https://licenses.nuget.org/MIT",
+        "packageUrl":  "https://www.nuget.org/packages/Microsoft.EntityFrameworkCore.Relational/10.0.15",
+        "contentHash":  "8rEj7IN4+cW1fXkENqCsHeqDrty3izIvWIw6YlXA3sYLPpie1S1MMAWrF3/QjPSI9AWL3sXT6tQqBeNeX6QWEw=="
+    },
+    {
+        "id":  "Microsoft.EntityFrameworkCore.Sqlite",
+        "version":  "10.0.15",
+        "license":  "MIT",
+        "licenseType":  "expression",
+        "licenseUrl":  "https://licenses.nuget.org/MIT",
+        "packageUrl":  "https://www.nuget.org/packages/Microsoft.EntityFrameworkCore.Sqlite/10.0.15",
+        "contentHash":  "t6kIAikliaVrVjChJS11d+riwBK1du8GY2r9zMHjVlQIl0wIocd8a4vWAPd+MakWKLiJa+ZXIgMzxn8f3z5DYg=="
+    },
+    {
+        "id":  "Microsoft.EntityFrameworkCore.Sqlite.Core",
+        "version":  "10.0.15",
+        "license":  "MIT",
+        "licenseType":  "expression",
+        "licenseUrl":  "https://licenses.nuget.org/MIT",
+        "packageUrl":  "https://www.nuget.org/packages/Microsoft.EntityFrameworkCore.Sqlite.Core/10.0.15",
+        "contentHash":  "+StxCQ7r+6JOt37kltnnJo07Ik7KZEPYCNRWgOM0x2Cy4fKYaE8kB3YOwJF//4uIXZdkzvNgtE+6V6HsLZcQMQ=="
+    },
+    {
+        "id":  "Microsoft.Extensions.Caching.Abstractions",
+        "version":  "10.0.15",
+        "license":  "MIT",
+        "licenseType":  "expression",
+        "licenseUrl":  "https://licenses.nuget.org/MIT",
+        "packageUrl":  "https://www.nuget.org/packages/Microsoft.Extensions.Caching.Abstractions/10.0.15",
+        "contentHash":  "hzquYYxIDAOh5DZjqfWhm9jUILFguywE8KCBg+Sp4WYY1wND67qWllGXY5h2DrKneSGlqdFa0njngVT6sT+Brg=="
+    },
+    {
+        "id":  "Microsoft.Extensions.Caching.Memory",
+        "version":  "10.0.15",
+        "license":  "MIT",
+        "licenseType":  "expression",
+        "licenseUrl":  "https://licenses.nuget.org/MIT",
+        "packageUrl":  "https://www.nuget.org/packages/Microsoft.Extensions.Caching.Memory/10.0.15",
+        "contentHash":  "uTfEHyTAxSqly3dCfqG5jVh5LZBU3pdipc5I1XLjPB7tjPV6ZejQjdiARt40X6B2yvf/4/v7hNT5D/veuf6zRA=="
+    },
+    {
+        "id":  "Microsoft.Extensions.Configuration.Abstractions",
+        "version":  "10.0.15",
+        "license":  "MIT",
+        "licenseType":  "expression",
+        "licenseUrl":  "https://licenses.nuget.org/MIT",
+        "packageUrl":  "https://www.nuget.org/packages/Microsoft.Extensions.Configuration.Abstractions/10.0.15",
+        "contentHash":  "0vztB/x4zuR/KT82cgTiiw9DqigfT1FjBgq9FjEFvJUgeacjTG4e7hWD2PCRXzL2kWWl/vBAwtXddIRV3AIU6Q=="
+    },
+    {
+        "id":  "Microsoft.Extensions.DependencyInjection",
+        "version":  "10.0.15",
+        "license":  "MIT",
+        "licenseType":  "expression",
+        "licenseUrl":  "https://licenses.nuget.org/MIT",
+        "packageUrl":  "https://www.nuget.org/packages/Microsoft.Extensions.DependencyInjection/10.0.15",
+        "contentHash":  "7DUIgHeJpBs1RG0hYwWDOImXP03+uPrV5KtyUPxrZsiWadlg95aYijNKCZ2j2UmufQAmN6XEQfx4B/J6TuE7lg=="
+    },
+    {
+        "id":  "Microsoft.Extensions.DependencyInjection.Abstractions",
+        "version":  "10.0.15",
+        "license":  "MIT",
+        "licenseType":  "expression",
+        "licenseUrl":  "https://licenses.nuget.org/MIT",
+        "packageUrl":  "https://www.nuget.org/packages/Microsoft.Extensions.DependencyInjection.Abstractions/10.0.15",
+        "contentHash":  "KczR2nV7ooeimtZxAawPht/FJUHnX+uoWy7y4pba+iaRQBwUM2NwtiqZg+/FpZDHUf2RkkzveGkhMTWDNzmDUA=="
+    },
+    {
+        "id":  "Microsoft.Extensions.DependencyModel",
+        "version":  "10.0.15",
+        "license":  "MIT",
+        "licenseType":  "expression",
+        "licenseUrl":  "https://licenses.nuget.org/MIT",
+        "packageUrl":  "https://www.nuget.org/packages/Microsoft.Extensions.DependencyModel/10.0.15",
+        "contentHash":  "087ome/PndkacsUGmB6OoTyhQ3UwoSRqv9odKbvdD4h3o6TqSIVIK/v1WaNKZ/oiMUVuMcV0l2yXdt55RHRxGw=="
+    },
+    {
+        "id":  "Microsoft.Extensions.Logging",
+        "version":  "10.0.15",
+        "license":  "MIT",
+        "licenseType":  "expression",
+        "licenseUrl":  "https://licenses.nuget.org/MIT",
+        "packageUrl":  "https://www.nuget.org/packages/Microsoft.Extensions.Logging/10.0.15",
+        "contentHash":  "Vya6t+hqCLeoZsbsJo5FzrEoOTK7syIeuaxLl3F8QagD3sXVxAQgmVEq5+jaA4gQ4yreg27fZ8gJH96bWtxoBQ=="
+    },
+    {
+        "id":  "Microsoft.Extensions.Logging.Abstractions",
+        "version":  "10.0.15",
+        "license":  "MIT",
+        "licenseType":  "expression",
+        "licenseUrl":  "https://licenses.nuget.org/MIT",
+        "packageUrl":  "https://www.nuget.org/packages/Microsoft.Extensions.Logging.Abstractions/10.0.15",
+        "contentHash":  "s5xzXGWqqlmmThMnQ1rnmL7QLwbluB2JqX9NaK8C9HPuHzN7kfmiddTRbwts5rQssATkh2B18RrofjeUD8g14A=="
+    },
+    {
+        "id":  "Microsoft.Extensions.Options",
+        "version":  "10.0.15",
+        "license":  "MIT",
+        "licenseType":  "expression",
+        "licenseUrl":  "https://licenses.nuget.org/MIT",
+        "packageUrl":  "https://www.nuget.org/packages/Microsoft.Extensions.Options/10.0.15",
+        "contentHash":  "vF3ghTChyyX3BDqRFUurk+fn8vZySFmWHm4vIeeOQbBrjnPqWrr5ceyCb1jrGpMasYdcK9IuJskLVQZWBfNxCg=="
+    },
+    {
+        "id":  "Microsoft.Extensions.Primitives",
+        "version":  "10.0.15",
+        "license":  "MIT",
+        "licenseType":  "expression",
+        "licenseUrl":  "https://licenses.nuget.org/MIT",
+        "packageUrl":  "https://www.nuget.org/packages/Microsoft.Extensions.Primitives/10.0.15",
+        "contentHash":  "NjzLiZ1/bYx8VwLqHxNnCfDTQQbCY7P1dwT7JM5FiANiaSfI6UKHi0/sla+jyRbOIbPAMJkhWQ/9pH3tMf+IrQ=="
+    },
+    {
+        "id":  "Serilog",
+        "version":  "4.4.0",
+        "license":  "Apache-2.0",
+        "licenseType":  "expression",
+        "licenseUrl":  "https://licenses.nuget.org/Apache-2.0",
+        "packageUrl":  "https://www.nuget.org/packages/Serilog/4.4.0",
+        "contentHash":  "ZC6Le3rr4TVJJjS4KsQAesxeF1EhW9qcZmmG7eP5Y2G3+gTGkJEUXkq4+tZNPtyp05I0wWOxnIjwtxFweJsObw=="
+    },
+    {
+        "id":  "Serilog.Sinks.File",
+        "version":  "7.0.0",
+        "license":  "Apache-2.0",
+        "licenseType":  "expression",
+        "licenseUrl":  "https://licenses.nuget.org/Apache-2.0",
+        "packageUrl":  "https://www.nuget.org/packages/Serilog.Sinks.File/7.0.0",
+        "contentHash":  "fKL7mXv7qaiNBUC71ssvn/dU0k9t0o45+qm2XgKAlSt19xF+ijjxyA3R6HmCgfKEKwfcfkwWjayuQtRueZFkYw=="
+    },
+    {
+        "id":  "SQLitePCLRaw.bundle_e_sqlite3",
+        "version":  "2.1.13",
+        "license":  "Apache-2.0",
+        "licenseType":  "expression",
+        "licenseUrl":  "https://licenses.nuget.org/Apache-2.0",
+        "packageUrl":  "https://www.nuget.org/packages/SQLitePCLRaw.bundle_e_sqlite3/2.1.13",
+        "contentHash":  "NlDixlC7uHmo+ojXRgkNvN0tQtVGpLDZ3x2OpgNj+G07VHh5cXSszFDrAiC4BpUiPwkcaeuQkMV9WQ123xVtmQ=="
+    },
+    {
+        "id":  "SQLitePCLRaw.core",
+        "version":  "2.1.13",
+        "license":  "Apache-2.0",
+        "licenseType":  "expression",
+        "licenseUrl":  "https://licenses.nuget.org/Apache-2.0",
+        "packageUrl":  "https://www.nuget.org/packages/SQLitePCLRaw.core/2.1.13",
+        "contentHash":  "2joofoinuHBFs0nMX3nKuXgxpXryRkCOdM2Ua6HBqQLLy6IW+5f28ZI+HAvMyF8vG7XfNz/lwfBfE6V4juru8Q=="
+    },
+    {
+        "id":  "SQLitePCLRaw.lib.e_sqlite3",
+        "version":  "2.1.13",
+        "license":  "Apache-2.0",
+        "licenseType":  "expression",
+        "licenseUrl":  "https://licenses.nuget.org/Apache-2.0",
+        "packageUrl":  "https://www.nuget.org/packages/SQLitePCLRaw.lib.e_sqlite3/2.1.13",
+        "contentHash":  "D2UAuiGxFYBqeRXjjjGgvJ5UQifzn6wefmSqeKU7XcNGKLbJRP6X7kcPZ6opOBJGdCIlgbSxTvDpBbLvsN594A=="
+    },
+    {
+        "id":  "SQLitePCLRaw.provider.e_sqlite3",
+        "version":  "2.1.13",
+        "license":  "Apache-2.0",
+        "licenseType":  "expression",
+        "licenseUrl":  "https://licenses.nuget.org/Apache-2.0",
+        "packageUrl":  "https://www.nuget.org/packages/SQLitePCLRaw.provider.e_sqlite3/2.1.13",
+        "contentHash":  "ZU60dSqoSNRe49KcQDUmOVgdRtjITOssVXFtiISs+zJXDI4D2Sndwpn2NOtzDQNPu0ZAvpoLPQ+GLKv6iEZn8Q=="
+    },
+    {
+        "id":  "VideoLAN.LibVLC.Windows",
+        "version":  "3.0.24",
+        "license":  "LGPL-2.1-or-later",
+        "licenseType":  "expression",
+        "licenseUrl":  "https://licenses.nuget.org/LGPL-2.1-or-later",
+        "packageUrl":  "https://www.nuget.org/packages/VideoLAN.LibVLC.Windows/3.0.24",
+        "contentHash":  "U8SHuJr8eAC3x4+gEtOJD2heReo0tTWP3v21NunYNTzjmHpVp7qELs8phohqazxHMkaSIN8LufdIpAhldiLL/A=="
+    }
+]

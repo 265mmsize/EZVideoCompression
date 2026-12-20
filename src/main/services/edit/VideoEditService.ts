@@ -7,7 +7,8 @@
  * - 진행률은 FFmpeg -progress 의 실제 값으로만 계산한다. 손떨림 분석 패스는 단계별로 비율을 나눈다.
  * - 미리보기 렌더(proxy)는 640px 저화질이며 "미리보기"로만 표시한다. 내보내기 결과가 아니다.
  */
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
+import { renderIdentity } from '../../../shared/precisionEdit';
 import { displaySize } from '../../../shared/displayDims';
 import { decodeSubtitle, sniffEncoding } from '../ExternalSubtitleService';
 import { DISPLAY_SUBTITLE_MAX_BYTES, formatOfExtension } from '../library/LibrarySubtitles';
@@ -146,6 +147,8 @@ export function keepRangeProject(
 
 export class VideoEditService {
   private readonly running = new Map<string, AbortController>();
+  private readonly tasks = new Set<Promise<void>>();
+  private shuttingDown = false;
 
   constructor(private readonly deps: VideoEditDeps) {
     fs.mkdirSync(deps.previewDir, { recursive: true });
@@ -319,6 +322,7 @@ export class VideoEditService {
     const project = this.get(projectId);
     const renderId = randomUUID();
     const controller = new AbortController();
+    if (this.shuttingDown) throw new AppError('INVALID_STATE', '앱이 종료 중입니다.');
     this.running.set(renderId, controller);
     const tempDir = path.join(this.deps.tempRoot, `edit-${renderId}`);
     fs.mkdirSync(tempDir, { recursive: true });
@@ -337,7 +341,7 @@ export class VideoEditService {
         ...patch,
       });
     emit({ stage: '무손실 합치기 확인' });
-    void (async () => {
+    const task = (async () => {
       let temp = '';
       try {
         const check = await this.losslessCheck(projectId);
@@ -393,7 +397,7 @@ export class VideoEditService {
           );
         }
         const finalPath = resolveFinalPath(outDir, baseName, ext, first.path);
-        finalizeFile(temp, finalPath);
+        await finalizeFile(temp, finalPath);
         try {
           await this.deps.indexFile(finalPath);
         } catch (err) {
@@ -421,6 +425,11 @@ export class VideoEditService {
         fs.rmSync(tempDir, { recursive: true, force: true });
       }
     })();
+    this.tasks.add(task);
+    void task.then(
+      () => this.tasks.delete(task),
+      () => this.tasks.delete(task),
+    );
     return renderId;
   }
 
@@ -531,8 +540,9 @@ export class VideoEditService {
     const file = await this.deps.thumbs.frame(
       { path: filePath, kind: 'video', sizeBytes: st.size, mtimeMs: st.mtimeMs, durationSec: null },
       timeSec,
+      true,
     );
-    const t = (Math.round(timeSec * 10) / 10).toFixed(1);
+    const t = (Math.round(timeSec * 1_000_000) / 1_000_000).toFixed(6);
     return { url: this.deps.tokens.issue(`edit:frame:${filePath}:${t}`, file, 'image/jpeg') };
   }
 
@@ -543,9 +553,18 @@ export class VideoEditService {
     mode: EditRenderMode,
     target: ImageExportTarget | null,
     range: { startSec: number; endSec: number } | null = null,
+    expectedRevision?: string,
   ): string {
     // 구간만 내보내기: 구간 밖을 잘라낸 복사본으로 렌더한다 (저장된 프로젝트는 그대로)
     const saved = this.get(projectId);
+    if (
+      expectedRevision &&
+      createHash('sha256').update(renderIdentity(saved)).digest('hex') !== expectedRevision
+    )
+      throw new AppError(
+        'INVALID_STATE',
+        '편집 내용의 저장 상태가 변경되었습니다. 저장 완료 후 다시 렌더하세요.',
+      );
     const project = range ? keepRangeProject(saved, range) : saved;
     if (project.clips.length === 0)
       throw new AppError('INVALID_REQUEST', '클립을 하나 이상 추가하세요');
@@ -561,6 +580,7 @@ export class VideoEditService {
 
     const renderId = randomUUID();
     const controller = new AbortController();
+    if (this.shuttingDown) throw new AppError('INVALID_STATE', '앱이 종료 중입니다.');
     this.running.set(renderId, controller);
     const tempDir = path.join(this.deps.tempRoot, `edit-${renderId}`);
     fs.mkdirSync(path.join(tempDir, 'text'), { recursive: true });
@@ -600,7 +620,7 @@ export class VideoEditService {
       });
     emit({ stage: '준비' });
 
-    void (async () => {
+    const task = (async () => {
       const temp = tempOutputPath(outDir, baseName, renderId, ext);
       try {
         // 0) 원본 색 확인: HDR·10비트 원본은 사용자가 동의해야 SDR 8비트로 바꿔 내보낸다
@@ -772,7 +792,7 @@ export class VideoEditService {
 
         // 4) 확정
         const finalPath = resolveFinalPath(outDir, baseName, ext, project.clips[0]?.path ?? '');
-        finalizeFile(temp, finalPath);
+        await finalizeFile(temp, finalPath);
         const bytes = fs.statSync(finalPath).size;
         const previewId = randomUUID();
         this.deps.library.insertPreview({
@@ -830,6 +850,11 @@ export class VideoEditService {
         fs.rmSync(tempDir, { recursive: true, force: true });
       }
     })();
+    this.tasks.add(task);
+    void task.then(
+      () => this.tasks.delete(task),
+      () => this.tasks.delete(task),
+    );
     return renderId;
   }
 
@@ -840,8 +865,10 @@ export class VideoEditService {
     return true;
   }
 
-  shutdown(): void {
+  async shutdown(): Promise<void> {
+    this.shuttingDown = true;
     for (const c of this.running.values()) c.abort();
+    await Promise.allSettled([...this.tasks]);
   }
 
   // -------------------------------------------------------------------------

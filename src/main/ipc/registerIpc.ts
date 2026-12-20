@@ -1,3 +1,6 @@
+import { audioEditorHandlers } from './audioEditorHandlers';
+import type { MusicFiles } from '../services/MusicFiles';
+import type { OnlineBrowserCommand, OnlineBrowserStatus } from '../../shared/onlineBrowser';
 /**
  * IPC 핸들러 등록.
  *
@@ -5,7 +8,7 @@
  * 예외는 AppError 로 바뀌어 { ok:false, error } 형태로 렌더러에 돌아간다. 원시 예외를 노출하지 않는다.
  */
 import fs from 'node:fs';
-import { ipcMain, shell, type IpcMainInvokeEvent } from 'electron';
+import { ipcMain, shell, clipboard, type IpcMainInvokeEvent } from 'electron';
 import {
   CHANNEL_NAMES,
   type InvokeChannel,
@@ -15,11 +18,25 @@ import {
 import { invokeSchemas, kcpFileSchema } from '../../shared/schemas/ipc.schemas';
 import type { AppServices } from '../container';
 import { AppError } from '../services/AppError';
+import type { AuthService } from '../services/AuthService';
+import { parseYouTubeUrl, watchUrl } from '../../shared/youtube';
 import { toView } from '../repositories/JobRepository';
 import { loadSubtitlesFor } from '../services/library/LibrarySubtitles';
+import { plexHandlers } from './plexHandlers';
+import { playerHandlers } from './playerHandlers';
+import { nasHandlers } from './nasHandlers';
+import { cinemaHandlers } from './cinemaHandlers';
+import { subtitleHandlers } from './subtitleHandlers';
 
 /** 파일/폴더 대화상자와 저장 대화상자는 창 의존이므로 주입받는다 */
 export interface DialogPort {
+  pickAudioEdit?: () => Promise<string | null>;
+  saveAudioEdit?: (name: string) => Promise<string | null>;
+  pickMusicFolder?: () => Promise<string | null>;
+  pickMusicFiles?: () => Promise<string[] | null>;
+  pickMoviePoster?: () => Promise<string | null>;
+  pickNasFiles?: () => Promise<string[] | null>;
+  pickNasDestination?: () => Promise<string | null>;
   /** 뷰어: 이미지 또는 ZIP/CBZ 한 개 */
   pickViewerFile: () => Promise<string | null>;
   pickSubtitleFile: () => Promise<string | null>;
@@ -49,7 +66,9 @@ export interface CapturePort {
     sourceId: string,
     delaySec: number,
     hideApp: boolean,
+    options?: InvokeContract['capture:take']['request']['options'],
   ) => Promise<InvokeContract['capture:take']['response']>;
+  workspace: (command: InvokeContract['capture:workspace']['request']) => Promise<InvokeContract['capture:workspace']['response']>;
 }
 
 /** 창 제어 (항상 위). 메인 창이 없으면 아무 일도 하지 않는다. */
@@ -58,6 +77,10 @@ export interface WindowPort {
 }
 
 export interface IpcDeps {
+  music?: MusicFiles;
+  onlineBrowser?: (command: OnlineBrowserCommand) => Promise<OnlineBrowserStatus>;
+  auth?: AuthService;
+  trustedSender?: (event: IpcMainInvokeEvent, channel: InvokeChannel) => boolean;
   services: AppServices;
   dialogs: DialogPort;
   windowCtl: WindowPort;
@@ -71,9 +94,93 @@ type Handler<C extends InvokeChannel> = (
 ) => Promise<InvokeContract[C]['response']> | InvokeContract[C]['response'];
 
 export function registerIpc(deps: IpcDeps): void {
-  const { services: s, dialogs } = deps;
+  const { services: s } = deps;
+  const dialogs = new Proxy(deps.dialogs, {
+    get(target, property) {
+      const method = target[property as keyof DialogPort];
+      if (typeof method !== 'function') return method;
+      return async (...args: unknown[]): Promise<unknown> => {
+        deps.auth?.requireAccess();
+        const epoch = deps.auth?.epoch;
+        const value: unknown = await Reflect.apply(method, target, args);
+        if (epoch !== undefined) deps.auth?.requireEpoch(epoch);
+        return value;
+      };
+    },
+  });
 
   const handlers: { [C in InvokeChannel]: Handler<C> } = {
+    ...audioEditorHandlers(deps, dialogs, privateLease),
+    ...plexHandlers(s.plex),
+    ...subtitleHandlers(deps),
+    ...cinemaHandlers(deps, dialogs),
+    'music:cancel': () => {
+      deps.music?.cancel();
+    },
+    'music:folder': async () => {
+      const verify = privateLease();
+      const revision = deps.music?.revision;
+      const folder = await dialogs.pickMusicFolder?.();
+      verify();
+      if (!folder) return null;
+      if (!deps.music) throw new AppError('INVALID_STATE');
+      if (revision !== deps.music.revision) throw new AppError('CANCELLED');
+      return deps.music.addFolder(folder, verify);
+    },
+    'music:nasFolder': async ({ id, relativePath }) => {
+      const verify = privateLease();
+      const revision = deps.music?.revision;
+      if (!deps.music) throw new AppError('INVALID_STATE');
+      const folder = await s.nas.folder(id, relativePath);
+      verify();
+      if (revision !== deps.music.revision) throw new AppError('CANCELLED');
+      return deps.music.addFolder(folder, verify);
+    },
+    'music:pick': async () => {
+      const verify = privateLease();
+      const files = await dialogs.pickMusicFiles?.();
+      verify();
+      if (!files) return null;
+      if (!deps.music) throw new AppError('INVALID_STATE');
+      return deps.music.select(files, verify);
+    },
+    'music:nas': async ({ id, relativePath }) => {
+      const verify = privateLease();
+      if (!deps.music) throw new AppError('INVALID_STATE');
+      const file = await s.nas.audio(id, relativePath);
+      verify();
+      return deps.music.select([file], verify);
+    },
+    'music:native': ({ id }) => {
+      if (!deps.music) throw new AppError('INVALID_STATE');
+      return deps.music.native(id, privateLease());
+    },
+    'online:browser': (command) => {
+      if (!deps.onlineBrowser)
+        throw new AppError('INVALID_STATE', '내장 브라우저를 사용할 수 없습니다.');
+      return deps.onlineBrowser(command);
+    },
+    'youtube:openExternal': async (target) => {
+      await shell.openExternal(watchUrl(target));
+      return { opened: true };
+    },
+    'youtube:openMusic': async () => {
+      await shell.openExternal('https://music.youtube.com/');
+      return { opened: true };
+    },
+    'youtube:clipboardUrl': async () => {
+      const text = await clipboard.readText();
+      const target = text.length <= 4096 ? parseYouTubeUrl(text) : null;
+      return target ? watchUrl(target) : null;
+    },
+    'auth:status': () => requireAuth().status(),
+    'auth:unlock': ({ password }) => requireAuth().unlock(password),
+    'auth:lock': () => requireAuth().lock(),
+    'auth:configure': ({ currentPassword, primaryPassword, coverPassword }) =>
+      requireAuth().configure(currentPassword, primaryPassword, coverPassword),
+    'auth:disable': ({ currentPassword }) => requireAuth().disable(currentPassword),
+    ...nasHandlers(deps, dialogs, privateLease),
+    ...playerHandlers(deps),
     'app:info': () => ({
       version: deps.appVersion,
       platform: process.platform,
@@ -275,8 +382,8 @@ export function registerIpc(deps: IpcDeps): void {
       renderId: s.videoEdit.losslessMerge(projectId, target),
     }),
     'edit:waveform': ({ path }) => s.videoEdit.waveform(path),
-    'edit:render': ({ projectId, mode, target, range }) => ({
-      renderId: s.videoEdit.render(projectId, mode, target, range ?? null),
+    'edit:render': ({ projectId, mode, target, range, expectedRevision }) => ({
+      renderId: s.videoEdit.render(projectId, mode, target, range ?? null, expectedRevision),
     }),
     'edit:render.cancel': ({ renderId }) => ({ cancelled: s.videoEdit.cancel(renderId) }),
     'edit:pickExportPath': async ({ defaultName, ext }) => {
@@ -284,8 +391,9 @@ export function registerIpc(deps: IpcDeps): void {
       return p ? { path: p } : null;
     },
     'capture:sources': () => requireCapture().sources(),
-    'capture:take': ({ sourceId, delaySec, hideApp }) =>
-      requireCapture().take(sourceId, delaySec, hideApp),
+    'capture:take': ({ sourceId, delaySec, hideApp, options }) =>
+      requireCapture().take(sourceId, delaySec, hideApp, options),
+    'capture:workspace': command => requireCapture().workspace(command),
   };
 
   function requireCapture(): CapturePort {
@@ -293,9 +401,19 @@ export function registerIpc(deps: IpcDeps): void {
       throw new AppError('CAPTURE_FAILED', '이 환경에서는 화면 캡처를 쓸 수 없습니다');
     return deps.capture;
   }
+  function requireAuth(): AuthService {
+    if (!deps.auth) throw new AppError('INVALID_STATE', '인증 서비스가 준비되지 않았습니다.');
+    return deps.auth;
+  }
+  function privateLease(): () => void {
+    const epoch = deps.auth?.epoch;
+    return () => {
+      if (epoch !== undefined) requireAuth().requireEpoch(epoch);
+    };
+  }
 
   for (const channel of CHANNEL_NAMES.invoke) {
-    registerChannel(channel, handlers, s);
+    registerChannel(channel, handlers, s, deps);
   }
 }
 
@@ -308,13 +426,19 @@ function registerChannel<C extends InvokeChannel>(
   channel: C,
   handlers: { [K in InvokeChannel]: Handler<K> },
   s: AppServices,
+  deps: IpcDeps,
 ): void {
   const schema = invokeSchemas[channel];
   ipcMain.removeHandler(channel);
   ipcMain.handle(
     channel,
-    async (_event: IpcMainInvokeEvent, raw: unknown): Promise<IpcResult<unknown>> => {
+    async (event: IpcMainInvokeEvent, raw: unknown): Promise<IpcResult<unknown>> => {
+      const authentication = channel.startsWith('auth:');
+      const epoch = deps.auth?.epoch;
       try {
+        if (deps.trustedSender && !deps.trustedSender(event, channel))
+          throw new AppError('AUTH_REQUIRED');
+        if (!authentication) deps.auth?.requireAccess();
         const parsed = schema.safeParse(raw);
         if (!parsed.success) {
           throw new AppError(
@@ -323,9 +447,13 @@ function registerChannel<C extends InvokeChannel>(
           );
         }
         const data = await handlers[channel](parsed.data as InvokeContract[C]['request']);
+        if (!authentication && epoch !== undefined) deps.auth?.requireEpoch(epoch);
         return { ok: true, data };
       } catch (err) {
-        const app = AppError.from(err);
+        // A delayed failure can contain a private filename, just like a successful result.
+        const revoked =
+          !authentication && deps.auth && (!deps.auth.canRead() || epoch !== deps.auth.epoch);
+        const app = revoked ? new AppError('AUTH_REQUIRED') : AppError.from(err);
         s.logger.warn('ipc error', { channel, code: app.code, detail: app.detail });
         return { ok: false, error: app.toPayload() };
       }

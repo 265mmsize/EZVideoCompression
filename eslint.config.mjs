@@ -5,7 +5,16 @@ import reactHooks from 'eslint-plugin-react-hooks';
 
 export default tseslint.config(
   {
-    ignores: ['out/**', 'dist/**', 'release/**', 'node_modules/**', 'tests/fixtures/generated/**'],
+    ignores: [
+      'out/**',
+      'dist/**',
+      'release/**',
+      'node_modules/**',
+      'tests/fixtures/generated/**',
+      'NextPlayer/artifacts/**',
+      'NextPlayer/**/bin/**',
+      'NextPlayer/**/obj/**',
+    ],
   },
   js.configs.recommended,
   ...tseslint.configs.strictTypeChecked.map((c) => ({ ...c, files: ['**/*.ts', '**/*.tsx'] })),

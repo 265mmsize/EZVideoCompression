@@ -1,0 +1,75 @@
+@layer components {
+  .jobs-workspace {
+    min-height: 100%;
+    padding: 28px;
+    display: flex;
+    flex-direction: column;
+    gap: 24px;
+  }
+  .jobs-toolbar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+  }
+  .jobs-toolbar-actions {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  .jobs-drop-target {
+    min-height: 240px;
+    padding: 36px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    text-align: center;
+    background: var(--c-surface);
+    border: 1px dashed var(--c-border);
+    border-radius: 12px;
+  }
+  .jobs-drop-target.is-dragging,
+  .jobs-content.is-dragging {
+    border-color: var(--c-accent);
+    background: var(--c-accent-soft);
+  }
+  .jobs-drop-target svg {
+    color: var(--c-muted);
+    margin-bottom: 18px;
+  }
+  .jobs-drop-target h2 {
+    font-size: 17px;
+    font-weight: 500;
+    margin-bottom: 6px;
+  }
+  .jobs-drop-target p {
+    color: var(--c-muted);
+    font-size: 12px;
+  }
+  .jobs-drop-target small {
+    color: var(--c-muted);
+    font-size: 10px;
+    margin-top: 24px;
+  }
+  .jobs-content {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    gap: 16px;
+    border: 1px solid transparent;
+    border-radius: 10px;
+  }
+  .jobs-summary {
+    display: flex;
+    gap: 20px;
+    font-size: 11px;
+    color: var(--c-muted);
+  }
+  .jobs-summary strong {
+    color: var(--c-text);
+    font-weight: 500;
+  }
+}

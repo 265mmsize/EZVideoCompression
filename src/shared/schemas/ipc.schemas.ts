@@ -1,3 +1,6 @@
+import { annotationsSchema } from '../imageAnnotations';
+import { audioEditSchema } from '../audioEditor';
+import { onlineBrowserCommandSchema } from '../onlineBrowserSchema';
 /**
  * IPC 요청 검증 스키마 (zod).
  *
@@ -5,6 +8,19 @@
  * 렌더러는 신뢰할 수 없는 영역이므로 타입 선언만으로는 충분하지 않다.
  */
 import { z } from 'zod';
+import { captureOptionsSchema, captureSettingsSchema } from '../capture';
+import { plexConfigSchema, plexContextSchema, plexListSchema, plexItemSchema } from '../plex';
+import { translatorConfigSchema, translateCaptionSchema, dualCaptionSchema } from '../translation';
+import { onlineSubtitleConfigSchema, onlineSubtitleSearchSchema } from '../onlineSubtitles';
+import { cinemaQuerySchema, movieInfoSchema } from '../cinema';
+import { MAX_YOUTUBE_START_SEC } from '../youtube';
+import {
+  normalizeNasPath,
+  validNasRelative,
+  validNasManagedPath,
+  validNasSegment,
+  nasInternalName,
+} from '../nas';
 import {
   CANVAS_PRESETS,
   CUT_MODES,
@@ -76,6 +92,7 @@ const mediaRefSchema = z.discriminatedUnion('kind', [
 const MAX_IMAGE_DIM = 16_384;
 const pixel = z.number().int().min(0).max(MAX_IMAGE_DIM);
 export const imageEditOpsSchema = z.object({
+  annotations: annotationsSchema.optional(),
   crop: z
     .object({
       x: pixel,
@@ -291,9 +308,202 @@ export const libraryQuerySchema = z.object({
 });
 
 const voidSchema = z.undefined().or(z.null()).optional();
+const nasFolder = z
+  .string()
+  .max(2048)
+  .refine((v) => validNasManagedPath(v));
+const nasFile = z
+  .string()
+  .min(1)
+  .max(2048)
+  .refine((v) => validNasManagedPath(v, false));
+const nasPaths = z.array(nasFile).min(1).max(200);
+const nasName = z.string().refine((v) => validNasSegment(v) && !nasInternalName(v));
+const nasOperation = z.discriminatedUnion('type', [
+  z.object({ type: z.literal('mkdir'), id: idSchema, parent: nasFolder, name: nasName }).strict(),
+  z.object({ type: z.literal('rename'), id: idSchema, path: nasFile, name: nasName }).strict(),
+  z
+    .object({
+      type: z.enum(['copy', 'move']),
+      id: idSchema,
+      paths: nasPaths,
+      destinationId: idSchema,
+      parent: nasFolder,
+    })
+    .strict(),
+  z.object({ type: z.literal('trash'), id: idSchema, paths: nasPaths }).strict(),
+  z
+    .object({
+      type: z.literal('restore'),
+      id: idSchema,
+      trashIds: z.array(idSchema).min(1).max(200),
+    })
+    .strict(),
+]);
 
 /** 채널별 요청 스키마. InvokeContract 와 1:1 로 대응해야 한다. */
 export const invokeSchemas: Record<InvokeChannel, z.ZodType> = {
+  'plex:status': voidSchema,
+  'plex:configure': plexConfigSchema,
+  'plex:sections': plexContextSchema,
+  'plex:list': plexListSchema,
+  'plex:poster': plexItemSchema,
+  'plex:play': plexItemSchema.extend({ resume: z.boolean() }).strict(),
+  'plex:watched': plexItemSchema.extend({ watched: z.boolean() }).strict(),
+  'youtube:openExternal': z
+    .object({
+      videoId: z.string().regex(/^[A-Za-z0-9_-]{11}$/),
+      startSec: z.number().int().min(0).max(MAX_YOUTUBE_START_SEC),
+    })
+    .strict(),
+  'audioEdit:open': voidSchema,
+  'audioEdit:nas.open': z
+    .object({ id: idSchema, relativePath: z.string().refine(validNasRelative) })
+    .strict(),
+  'audioEdit:waveform': z
+    .object({ sourceId: z.uuid(), trackIndex: z.number().int().min(0).max(65535) })
+    .strict(),
+  'audioEdit:preview': audioEditSchema,
+  'audioEdit:export': audioEditSchema,
+  'audioEdit:status': z.object({ id: z.uuid() }).strict(),
+  'audioEdit:cancel': voidSchema,
+  'player:dsp': z
+    .object({
+      enabled: z.boolean(),
+      voice: z.boolean(),
+      normalize: z.boolean(),
+      limiter: z.boolean(),
+      spatial: z.boolean(),
+      voiceAmount: z.number().min(0).max(100),
+      spatialAmount: z.number().min(0).max(100),
+      ceilingDb: z.number().min(-12).max(-0.3),
+    })
+    .strict(),
+  'music:folder': voidSchema,
+  'music:cancel': voidSchema,
+  'music:nasFolder': z
+    .object({ id: idSchema, relativePath: z.string().refine(validNasRelative) })
+    .strict(),
+  'music:pick': voidSchema,
+  'music:nas': z
+    .object({ id: idSchema, relativePath: z.string().refine(validNasRelative) })
+    .strict(),
+  'music:native': z.object({ id: idSchema }),
+  'online:browser': onlineBrowserCommandSchema,
+  'youtube:openMusic': voidSchema,
+  'youtube:clipboardUrl': voidSchema,
+  'auth:status': voidSchema,
+  'auth:unlock': z.object({ password: z.string().min(1).max(256) }).strict(),
+  'auth:lock': voidSchema,
+  'auth:configure': z
+    .object({
+      currentPassword: z.string().max(256),
+      primaryPassword: z.string().min(8).max(256),
+      coverPassword: z.string().min(8).max(256),
+    })
+    .strict(),
+  'auth:disable': z.object({ currentPassword: z.string().max(256) }).strict(),
+  'nas:list': voidSchema,
+  'nas:directory': z
+    .object({
+      id: idSchema,
+      relativePath: nasFolder,
+      offset: z.number().int().min(0).max(100000),
+      foldersOnly: z.boolean().optional(),
+    })
+    .strict(),
+  'nas:files.start': nasOperation,
+  'nas:files.tasks': voidSchema,
+  'nas:files.cancel': z.object({ id: idSchema }).strict(),
+  'nas:files.trash': z.object({ id: idSchema }).strict(),
+  'nas:files.upload': z.object({ id: idSchema, parent: nasFolder }).strict(),
+  'nas:files.download': z.object({ id: idSchema, paths: nasPaths }).strict(),
+  'nas:files.copyPath': z
+    .object({ id: idSchema, paths: z.array(nasFolder).min(1).max(200) })
+    .strict(),
+  'nas:files.explorer': z.object({ id: idSchema, relativePath: nasFolder }).strict(),
+  'nas:credentials.status': z.object({ id: idSchema }).strict(),
+  'nas:credentials.remove': z.object({ id: idSchema }).strict(),
+  'nas:credentials.save': z
+    .object({
+      id: idSchema,
+      username: z
+        .string()
+        .trim()
+        .min(1)
+        .max(256)
+        .refine((v) => !Array.from(v).some((c) => c.charCodeAt(0) < 32)),
+      password: z
+        .string()
+        .min(1)
+        .max(1024)
+        .refine((v) => !v.includes('\0')),
+    })
+    .strict(),
+  'nas:save': z
+    .object({
+      name: z.string().trim().min(1).max(80),
+      path: z
+        .string()
+        .max(2048)
+        .refine((value) => {
+          try {
+            normalizeNasPath(value);
+            return true;
+          } catch {
+            return false;
+          }
+        }),
+    })
+    .strict(),
+  'nas:remove': z.object({ id: idSchema }).strict(),
+  'nas:browse': z
+    .object({
+      id: idSchema,
+      relativePath: z.string().refine(validNasRelative),
+      offset: z.number().int().min(0).max(100_000),
+    })
+    .strict(),
+  'nas:play': z
+    .object({ id: idSchema, relativePath: z.string().refine(validNasRelative) })
+    .strict(),
+  'nas:explorer': z.object({ id: idSchema }).strict(),
+  'nas:addLibrary': z
+    .object({
+      id: idSchema,
+      relativePath: z.string().refine(validNasRelative),
+      includeSubfolders: z.boolean(),
+    })
+    .strict(),
+  'player:status': voidSchema,
+  'player:open': z.object({ itemId: idSchema }).strict(),
+  'player:close': voidSchema,
+  'player:command': z.discriminatedUnion('command', [
+    z
+      .object({ command: z.enum(['playPause', 'stop', 'preferences', 'advanced', 'focus']) })
+      .strict(),
+    z
+      .object({
+        command: z.literal('seek'),
+        value: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
+      })
+      .strict(),
+    z
+      .object({
+        command: z.literal('rate'),
+        value: z
+          .number()
+          .min(0.1)
+          .max(4)
+          .refine((n) => Math.abs(n * 10 - Math.round(n * 10)) < 0.00001),
+      })
+      .strict(),
+    z.object({ command: z.literal('volume'), value: z.number().int().min(0).max(100) }).strict(),
+    z.object({ command: z.literal('mute'), value: z.boolean() }).strict(),
+  ]),
+  'native:status': voidSchema,
+  'native:open': z.object({ itemId: idSchema }).strict(),
+  'native:stop': voidSchema,
   'app:info': voidSchema,
   'tools:status': voidSchema,
   'tools:recheck': voidSchema,
@@ -332,6 +542,61 @@ export const invokeSchemas: Record<InvokeChannel, z.ZodType> = {
   'library:indexing.cancel': voidSchema,
   'library:tree': z.object({ rootId: idSchema }),
   'library:items.query': libraryQuerySchema,
+  'cinema:query': cinemaQuerySchema,
+  'translator:status': z.void(),
+  'translator:configure': translatorConfigSchema,
+  'translator:translate': translateCaptionSchema,
+  'player:dualCaption': dualCaptionSchema,
+  'subtitles:online.status': z.void(),
+  'subtitles:online.configure': onlineSubtitleConfigSchema,
+  'subtitles:online.search': onlineSubtitleSearchSchema,
+  'subtitles:online.download': z
+    .object({
+      itemId: z.string().min(1).max(500),
+      candidateId: z.uuid(),
+      saveBesideVideo: z.boolean().optional(),
+      target: z.enum(['browser', 'native']),
+    })
+    .strict(),
+  'subtitles:online.apply': z
+    .object({
+      itemId: z.string().min(1).max(500),
+      subtitleId: z.uuid(),
+      target: z.enum(['browser', 'native']),
+    })
+    .strict(),
+  'subtitles:online.saved': z.object({ itemId: z.string().min(1).max(500) }).strict(),
+  'subtitles:online.saveSidecar': z
+    .object({ itemId: z.string().min(1).max(500), subtitleId: z.uuid() })
+    .strict(),
+  'cinema:import.start': z.object({ ids: z.array(idSchema).min(1).max(200) }).strict(),
+  'cinema:import.cancel': z.void(),
+  'cinema:import.status': z.void(),
+  'cinema:nas.add': z.object({ id: idSchema }).strict(),
+  'cinema:get': z.object({ id: idSchema }).strict(),
+  'cinema:save': z.object({ id: idSchema, info: movieInfoSchema }).strict(),
+  'cinema:flags': z
+    .object({ id: idSchema, watchlist: z.boolean().optional(), watched: z.boolean().optional() })
+    .strict(),
+  'cinema:sidecar': z.object({ id: idSchema }).strict(),
+  'cinema:poster': z.object({ id: idSchema }).strict(),
+  'cinema:provider.status': z.void(),
+  'cinema:provider.configure': z
+    .object({
+      enabled: z.boolean(),
+      token: z
+        .string()
+        .trim()
+        .min(10)
+        .max(4096)
+        .regex(/^[A-Za-z0-9._-]+$/)
+        .optional(),
+    })
+    .strict(),
+  'cinema:search': z.object({ query: z.string().trim().min(1).max(200) }).strict(),
+  'cinema:match': z.object({ id: idSchema, movieId: z.number().int().positive() }).strict(),
+  'cinema:play': z.object({ id: idSchema, resume: z.boolean() }).strict(),
+  'cinema:sync': z.object({ rootId: idSchema.nullable() }).strict(),
   'library:item.get': z.object({ id: idSchema }),
   'library:meta.set': z.object({
     id: idSchema,
@@ -405,7 +670,7 @@ export const invokeSchemas: Record<InvokeChannel, z.ZodType> = {
   }),
   'image:pickSavePath': z.object({
     defaultName: z.string().min(1).max(255),
-    format: z.enum(['jpeg', 'png', 'webp']),
+    format: z.enum(['jpeg', 'png', 'webp', 'bmp', 'gif']),
   }),
   'viewer:pickFile': voidSchema,
   'viewer:pickFolder': voidSchema,
@@ -434,6 +699,10 @@ export const invokeSchemas: Record<InvokeChannel, z.ZodType> = {
   'edit:waveform': z.object({ path: absolutePath }),
   'edit:render': z.object({
     projectId: idSchema,
+    expectedRevision: z
+      .string()
+      .regex(/^[a-f0-9]{64}$/)
+      .optional(),
     mode: z.enum(['proxy', 'export']),
     target: exportTargetSchema.nullable(),
     /** 선택 구간만 내보내기 (프로젝트는 바뀌지 않는다) */
@@ -449,5 +718,52 @@ export const invokeSchemas: Record<InvokeChannel, z.ZodType> = {
     sourceId: z.string().min(1).max(200),
     delaySec: z.number().int().min(0).max(30),
     hideApp: z.boolean(),
+    options: captureOptionsSchema.optional(),
   }),
+  'capture:workspace': z.discriminatedUnion('action', [
+    z.object({ action: z.literal('list') }).strict(),
+    z.object({ action: z.literal('cancel') }).strict(),
+    z.object({ action: z.literal('pickFolder') }).strict(),
+    z.object({ action: z.literal('settings'), settings: captureSettingsSchema }).strict(),
+    z.object({ action: z.literal('pin'), id: z.uuid(), pinned: z.boolean() }).strict(),
+    ...(['remove', 'save', 'print'] as const).map((action) =>
+      z.object({ action: z.literal(action), ids: z.array(z.uuid()).min(1).max(50) }).strict(),
+    ),
+    z
+      .object({
+        action: z.literal('edit'),
+        path: z.string().min(1).max(4096),
+        ops: imageEditOpsSchema,
+        saved: z.boolean().optional(),
+      })
+      .strict(),
+    z
+      .object({
+        action: z.literal('copy'),
+        path: z.string().min(1).max(4096),
+        ops: imageEditOpsSchema,
+      })
+      .strict(),
+    z
+      .object({
+        action: z.literal('ocr'),
+        path: z.string().min(1).max(4096),
+        ops: imageEditOpsSchema,
+      })
+      .strict(),
+    z
+      .object({
+        action: z.literal('faces'),
+        path: z.string().min(1).max(4096),
+        ops: imageEditOpsSchema,
+      })
+      .strict(),
+    z
+      .object({
+        action: z.literal('printImage'),
+        path: z.string().min(1).max(4096),
+        ops: imageEditOpsSchema,
+      })
+      .strict(),
+  ]),
 };

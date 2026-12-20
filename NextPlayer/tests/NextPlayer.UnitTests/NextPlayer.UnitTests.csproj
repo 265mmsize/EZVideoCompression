@@ -1,0 +1,8 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup><IsTestProject>true</IsTestProject><IsPackable>false</IsPackable><UseWPF>true</UseWPF></PropertyGroup>
+  <ItemGroup>
+    <Using Include="System.IO" />
+    <ProjectReference Include="../../src/NextPlayer.Desktop/NextPlayer.Desktop.csproj" />
+    <PackageReference Include="xunit"/><PackageReference Include="xunit.runner.visualstudio" PrivateAssets="all"/><PackageReference Include="Microsoft.NET.Test.Sdk"/>
+  </ItemGroup>
+</Project>

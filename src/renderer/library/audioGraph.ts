@@ -3,6 +3,8 @@
  * 요소마다 한 번만 연결할 수 있으므로 요소별로 한 그래프를 만든다. 실패하면 소리는 그대로 나온다.
  */
 import { bandParams, EQ_FREQS } from './audioFx';
+import { createDspGraph } from '../features/audio/dspGraph';
+import { getDsp, subscribeDsp } from '../features/audio/dspSettings';
 
 export class AudioGraph {
   private ctx: AudioContext | null = null;
@@ -10,17 +12,20 @@ export class AudioGraph {
   private analyser: AnalyserNode | null = null;
   private buf: Float32Array<ArrayBuffer> | null = null;
   private failed = false;
+  private unsubscribeDsp: (() => void) | null = null;
 
   constructor(private readonly el: HTMLMediaElement) {}
 
   /** 그래프를 만든다. 이미 있으면 그대로, 실패하면 false. 사용자 동작(재생) 안에서 부른다. */
   ensure(): boolean {
-    if (this.ctx) return true;
     if (this.failed) return false;
+    if (this.ctx) return true;
+    let source: MediaElementAudioSourceNode | null = null;
     try {
       const AC = window.AudioContext;
       const ctx = new AC();
-      const source = ctx.createMediaElementSource(this.el);
+      this.ctx = ctx;
+      source = ctx.createMediaElementSource(this.el);
       this.filters = EQ_FREQS.map((f) => {
         const b = ctx.createBiquadFilter();
         const p = bandParams(f, 0);
@@ -38,13 +43,24 @@ export class AudioGraph {
         node.connect(f);
         node = f;
       }
-      node.connect(analyser);
+      const dsp = createDspGraph(ctx);
+      dsp.apply(getDsp());
+      this.unsubscribeDsp = subscribeDsp(() => dsp.apply(getDsp()));
+      node.connect(dsp.input);
+      dsp.output.connect(analyser);
       analyser.connect(ctx.destination);
       this.ctx = ctx;
       this.analyser = analyser;
       return true;
     } catch {
       this.failed = true;
+      this.unsubscribeDsp?.();
+      this.unsubscribeDsp = null;
+      if (source && this.ctx) {
+        source.disconnect();
+        source.connect(this.ctx.destination);
+        void this.ctx.resume().catch(() => undefined);
+      }
       return false;
     }
   }
@@ -70,7 +86,29 @@ export class AudioGraph {
     return Math.sqrt(s / this.buf.length);
   }
 
+  get visualizationSize(): number {
+    return this.analyser?.fftSize ?? 512;
+  }
+  get sampleRate(): number {
+    return this.ctx?.sampleRate ?? 48000;
+  }
+  readVisualization(
+    frequencies: Uint8Array<ArrayBuffer>,
+    waveform: Float32Array<ArrayBuffer>,
+  ): boolean {
+    if (!this.analyser || this.ctx?.state !== 'running') {
+      frequencies.fill(0);
+      waveform.fill(0);
+      return false;
+    }
+    this.analyser.getByteFrequencyData(frequencies);
+    this.analyser.getFloatTimeDomainData(waveform);
+    return true;
+  }
+
   dispose(): void {
+    this.unsubscribeDsp?.();
+    this.unsubscribeDsp = null;
     void this.ctx?.close().catch(() => undefined);
     this.ctx = null;
     this.filters = [];

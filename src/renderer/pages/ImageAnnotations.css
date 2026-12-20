@@ -1,0 +1,87 @@
+.image-annotations {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  color: var(--c-text);
+}
+.image-draw-tools {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 9px;
+  background: var(--c-surface);
+  border-bottom: 1px solid var(--c-border);
+  font-size: 12px;
+}
+.image-draw-tools label {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.image-draw-tools select,
+.image-draw-tools button,
+.image-draw-tools textarea,
+.image-draw-tools input[type='number'],
+.image-mosaic-options select {
+  padding: 6px;
+  border: 1px solid var(--c-border);
+  border-radius: 6px;
+  background: var(--c-surface);
+}
+.image-draw-tools input[type='color'] {
+  width: 30px;
+  height: 28px;
+  cursor: pointer;
+}
+.image-draw-tools input[type='number'] {
+  width: 68px;
+}
+.image-draw-tools textarea {
+  width: 250px;
+  height: 52px;
+}
+.image-draw-tools button:disabled {
+  opacity: 0.4;
+}
+.image-annotation-view {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  display: grid;
+  place-items: center;
+  padding: 12px;
+}
+.image-annotation-view canvas {
+  touch-action: none;
+  flex-shrink: 0;
+  box-shadow: 0 3px 18px #0003;
+  background: repeating-conic-gradient(#9992 0% 25%, transparent 0% 50%) 0/16px 16px;
+}
+.image-annotations footer,
+.image-mosaic-options {
+  padding: 8px;
+  font-size: 11px;
+  color: var(--c-muted);
+}
+.image-annotations footer span {
+  margin-left: 16px;
+}
+
+.image-canvas-stack {
+  position: relative;
+  flex-shrink: 0;
+}
+.image-canvas-stack > img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+.image-canvas-stack > canvas {
+  position: absolute;
+  inset: 0;
+}

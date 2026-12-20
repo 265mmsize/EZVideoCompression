@@ -1,0 +1,334 @@
+@layer components {
+  .app-shell {
+    display: flex;
+    height: 100%;
+    isolation: isolate;
+  }
+  .app-sidebar {
+    width: var(--sidebar-width);
+    flex-shrink: 0;
+    background: var(--c-surface);
+    border-right: 1px solid var(--c-border);
+    display: flex;
+    flex-direction: column;
+    transition: width 140ms ease;
+  }
+  .app-brand {
+    height: 78px;
+    padding: 0 20px;
+    display: flex;
+    align-items: center;
+    gap: 11px;
+    flex-shrink: 0;
+  }
+  .brand-symbol {
+    width: 30px;
+    height: 32px;
+    color: var(--c-accent);
+    display: grid;
+    place-items: center;
+    flex-shrink: 0;
+  }
+  .brand-wordmark {
+    display: grid;
+    white-space: nowrap;
+  }
+  .brand-wordmark strong {
+    font-size: 17px;
+    font-weight: 650;
+    letter-spacing: -0.6px;
+    line-height: 1.3;
+  }
+  .brand-wordmark > span {
+    font-size: 8px;
+    letter-spacing: 1.5px;
+    color: var(--c-muted);
+    margin-top: 3px;
+  }
+  .workspace-navigation {
+    padding: 0 12px;
+    overflow: auto;
+    flex: 1;
+  }
+  .navigation-group {
+    margin-bottom: 17px;
+  }
+  .navigation-group-label {
+    color: var(--c-muted);
+    font-size: 10px;
+    font-weight: 600;
+    padding: 0 12px;
+    margin-bottom: 6px;
+    letter-spacing: 0.3px;
+  }
+  .navigation-item {
+    display: flex;
+    align-items: center;
+    gap: 11px;
+    width: 100%;
+    min-height: 36px;
+    padding: 7px 12px;
+    border-radius: 7px;
+    color: var(--c-muted);
+    text-align: left;
+    margin: 2px 0;
+    font-size: 12px;
+    white-space: nowrap;
+  }
+  .navigation-item > svg {
+    flex-shrink: 0;
+  }
+  .navigation-item:hover {
+    background: var(--c-surface-2);
+    color: var(--c-text);
+  }
+  .navigation-item[aria-current='page'] {
+    background: var(--c-accent-soft);
+    color: var(--c-accent);
+    font-weight: 600;
+  }
+  .navigation-count {
+    margin-left: auto;
+    font-size: 10px;
+    min-width: 19px;
+    text-align: center;
+    border-radius: 4px;
+    background: var(--c-surface-2);
+  }
+  .sidebar-bottom {
+    padding: 10px 12px;
+    border-top: 1px solid var(--c-border);
+  }
+  .sidebar-collapse {
+    display: flex;
+    align-items: center;
+    gap: 11px;
+    padding: 7px 12px;
+    color: var(--c-muted);
+    width: 100%;
+    font-size: 11px;
+    white-space: nowrap;
+  }
+  .is-collapsed .app-sidebar {
+    width: var(--sidebar-rail);
+  }
+  .is-collapsed .brand-wordmark,
+  .is-collapsed .navigation-label,
+  .is-collapsed .navigation-count {
+    display: none;
+  }
+  .is-collapsed .app-brand {
+    padding: 0 17px;
+  }
+  .is-collapsed .workspace-navigation {
+    padding: 0 10px;
+  }
+  .is-collapsed .navigation-item {
+    justify-content: center;
+    padding: 9px;
+  }
+  .is-collapsed .navigation-group-label {
+    height: 7px;
+    margin: 0 7px 7px;
+    padding: 0;
+    font-size: 0;
+    border-bottom: 1px solid var(--c-border);
+  }
+  .is-collapsed .sidebar-bottom {
+    padding: 10px;
+  }
+  .is-collapsed .sidebar-collapse {
+    justify-content: center;
+    padding: 7px;
+  }
+  .app-body {
+    min-width: 0;
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+  }
+  .workspace-topbar {
+    height: 56px;
+    min-height: 56px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0 24px;
+    border-bottom: 1px solid var(--c-border);
+  }
+  .workspace-location {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    font-size: 12px;
+    color: var(--c-muted);
+  }
+  .workspace-location strong {
+    font-weight: 500;
+    color: var(--c-text);
+  }
+  .breadcrumb-divider {
+    color: var(--c-border);
+  }
+  .workspace-assurance {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 10px;
+    color: var(--c-muted);
+  }
+  .workspace-content {
+    min-height: 0;
+    flex: 1;
+    overflow: auto;
+    position: relative;
+    outline: none;
+  }
+  .app-statusbar {
+    display: flex;
+    align-items: center;
+    gap: 20px;
+    min-height: 28px;
+    padding: 0 18px;
+    border-top: 1px solid var(--c-border);
+    font-size: 10px;
+    color: var(--c-muted);
+    background: var(--c-surface);
+  }
+  .status-indicator {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .status-dot {
+    width: 5px;
+    height: 5px;
+    background: var(--c-ok);
+    border-radius: 50%;
+  }
+  .status-warning .status-dot {
+    background: var(--c-warn);
+  }
+  .statusbar-local {
+    margin-left: auto;
+  }
+  .skip-link {
+    position: fixed;
+    top: -60px;
+    left: 16px;
+    z-index: 100;
+    padding: 8px 14px;
+    background: var(--c-surface);
+    border: 1px solid var(--c-accent);
+    border-radius: 6px;
+  }
+  .skip-link:focus {
+    top: 10px;
+  }
+  .workspace-loading,
+  .workspace-error {
+    min-height: 260px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 14px;
+    color: var(--c-muted);
+  }
+  .workspace-error h2 {
+    color: var(--c-text);
+    font-size: 18px;
+  }
+  .loading-bar {
+    height: 2px;
+    width: 80px;
+    background: var(--c-accent);
+    animation: loading-pulse 1.5s ease-in-out infinite;
+  }
+  .tool-alert {
+    margin: 16px 24px 0;
+    padding: 14px 16px;
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    background: var(--c-surface);
+    border: 1px solid var(--c-border);
+    border-left: 3px solid var(--c-warn);
+    border-radius: 7px;
+  }
+  .tool-alert > div {
+    flex: 1;
+  }
+  .tool-alert p {
+    color: var(--c-muted);
+    font-size: 12px;
+    margin-top: 2px;
+  }
+  .app-notice {
+    position: fixed;
+    bottom: 44px;
+    right: 24px;
+    z-index: 50;
+    width: min(440px, calc(100vw - 100px));
+    display: flex;
+    align-items: flex-start;
+    gap: 16px;
+    padding: 14px 16px;
+    border: 1px solid var(--c-border);
+    background: var(--c-surface);
+    border-radius: 10px;
+    box-shadow: var(--shadow-overlay);
+    font-size: 12px;
+    overflow-wrap: anywhere;
+  }
+  .app-notice.is-error {
+    border-left: 3px solid var(--c-danger);
+  }
+  .app-notice > span {
+    flex: 1;
+  }
+  .app-notice > button {
+    color: var(--c-muted);
+    padding: 2px;
+  }
+}
+
+@keyframes loading-pulse {
+  50% {
+    opacity: 0.25;
+    transform: scaleX(0.45);
+  }
+}
+@media (max-width: 1120px) {
+  .jobs-workspace,
+  .player-workspace {
+    padding: 20px;
+  }
+}
+@media (max-height: 740px) {
+  .app-brand {
+    height: 60px;
+  }
+  .navigation-group {
+    margin-bottom: 9px;
+  }
+  .navigation-item {
+    min-height: 32px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
+/* Keep a small, reachable browser toolbar; remote WebContentsView occupies the measured host only. */
+.is-viewing-focus .app-sidebar,
+.is-viewing-focus .workspace-topbar,
+.is-viewing-focus .app-statusbar,
+.is-viewing-focus .music-mode-tabs {
+  display: none;
+}

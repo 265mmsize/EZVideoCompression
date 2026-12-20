@@ -8,18 +8,42 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { MIGRATIONS } from './migrations';
+import { MIGRATIONS, LATEST_SCHEMA_VERSION } from './migrations';
 
 export type Db = DatabaseSync;
 
 export function openDatabase(file: string): Db {
   fs.mkdirSync(path.dirname(file), { recursive: true });
   const db = new DatabaseSync(file);
-  db.exec('PRAGMA journal_mode = WAL;');
-  db.exec('PRAGMA foreign_keys = ON;');
-  db.exec('PRAGMA busy_timeout = 5000;');
-  migrate(db);
-  return db;
+  try {
+    db.exec('PRAGMA journal_mode = WAL;');
+    db.exec('PRAGMA foreign_keys = ON;');
+    db.exec('PRAGMA busy_timeout = 5000;');
+    const version = currentVersion(db);
+    if (file !== ':memory:' && version > 0 && version < LATEST_SCHEMA_VERSION) {
+      // VACUUM INTO includes committed WAL pages; copying the database file alone does not.
+      const directory = `${file}.backups`;
+      fs.mkdirSync(directory, { recursive: true });
+      const snapshot = path.join(directory, `schema-${version}-${Date.now()}.sqlite`);
+      db.prepare('VACUUM INTO ?').run(snapshot);
+      const check = new DatabaseSync(snapshot, { readOnly: true });
+      try {
+        if (check.prepare('PRAGMA quick_check').get()?.quick_check !== 'ok')
+          throw new Error('마이그레이션 백업 무결성 검사에 실패했습니다.');
+      } finally {
+        check.close();
+      }
+    }
+    migrate(db);
+    return db;
+  } catch (error) {
+    try {
+      db.close();
+    } catch {
+      /* Preserve the startup failure. */
+    }
+    throw error;
+  }
 }
 
 export function currentVersion(db: Db): number {

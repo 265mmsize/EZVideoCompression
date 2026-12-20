@@ -29,8 +29,8 @@ export function createWorkspace(prefix = 'vslim-test-'): Workspace {
   const events: { channel: EventChannel; payload: unknown }[] = [];
   const services = createServices({
     userDataDir: userData,
-    bundledBinDir: null,
-    exeSuffix: '',
+    bundledBinDir: process.env.FFMPEG_PATH ? path.dirname(process.env.FFMPEG_PATH) : null,
+    exeSuffix: process.platform === 'win32' ? '.exe' : '',
     emit: (channel, payload) => {
       events.push({ channel, payload });
     },

@@ -3,6 +3,8 @@
  */
 import type { Db } from '../database/Database';
 import type { EditProject, EditProjectSummary } from '../../shared/types/domain';
+import { editProjectSchema } from '../../shared/schemas/ipc.schemas';
+import { AppError } from '../services/AppError';
 
 interface Row {
   id: string;
@@ -23,23 +25,48 @@ export class EditProjectRepository {
         'SELECT id, name, json, created_at, updated_at FROM edit_projects ORDER BY updated_at DESC',
       )
       .all() as unknown as Row[];
-    return rows.map((r) => {
-      const p = withDefaults(JSON.parse(r.json) as EditProject);
+    return rows.flatMap((r) => {
+      let p: EditProject;
+      try {
+        p = decode(r.json);
+      } catch {
+        // Keep the original row for recovery; one corrupt document must not hide healthy ones.
+        return [
+          {
+            id: r.id,
+            name: r.name,
+            clipCount: 0,
+            durationSec: 0,
+            updatedAt: r.updated_at,
+            corrupt: true,
+          },
+        ];
+      }
       const s = summarize(p);
-      return {
-        id: r.id,
-        name: r.name,
-        clipCount: s.clipCount,
-        durationSec: s.durationSec,
-        updatedAt: r.updated_at,
-      };
+      return [
+        {
+          id: r.id,
+          name: r.name,
+          clipCount: s.clipCount,
+          durationSec: s.durationSec,
+          updatedAt: r.updated_at,
+        },
+      ];
     });
   }
 
   get(id: string): EditProject | null {
     const row = this.db.prepare('SELECT json FROM edit_projects WHERE id = ?').get(id) as
       { json: string } | undefined;
-    return row ? withDefaults(JSON.parse(row.json) as EditProject) : null;
+    if (!row) return null;
+    try {
+      return decode(row.json);
+    } catch {
+      throw new AppError(
+        'INVALID_REQUEST',
+        '저장된 프로젝트가 손상되었습니다. 원본 레코드는 보존됩니다.',
+      );
+    }
   }
 
   insert(p: EditProject): void {
@@ -63,6 +90,6 @@ export class EditProjectRepository {
 }
 
 /** 이전 버전에서 저장한 프로젝트에는 없던 필드를 채운다 (추가 트랙: 1.14.0) */
-function withDefaults(p: EditProject): EditProject {
-  return Array.isArray((p as Partial<EditProject>).tracks) ? p : { ...p, tracks: [] };
+function decode(json: string): EditProject {
+  return editProjectSchema.parse(JSON.parse(json) as unknown);
 }

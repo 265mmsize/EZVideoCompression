@@ -17,15 +17,41 @@ export interface LogFields {
 
 const MAX_BYTES = 5 * 1024 * 1024;
 const MAX_ROTATIONS = 3;
+const consoleStates = new WeakMap<NodeJS.WritableStream, { enabled: boolean }>();
+function echo(line: string, output: NodeJS.WritableStream): void {
+  let state = consoleStates.get(output);
+  if (!state) {
+    state = { enabled: true };
+    consoleStates.set(output, state);
+    const shared = state;
+    output.on('error', () => {
+      shared.enabled = false;
+    });
+  }
+  if (!state.enabled) return;
+  const shared = state;
+  try {
+    output.write(line, (error?: Error | null) => {
+      if (error) shared.enabled = false;
+    });
+  } catch {
+    shared.enabled = false;
+  }
+}
 
 export class Logger {
   private readonly file: string;
   private echoToConsole: boolean;
+  private readonly consoleOutput: NodeJS.WritableStream;
 
-  constructor(dir: string, options?: { echoToConsole?: boolean }) {
+  constructor(
+    dir: string,
+    options?: { echoToConsole?: boolean; consoleOutput?: NodeJS.WritableStream },
+  ) {
     fs.mkdirSync(dir, { recursive: true });
     this.file = path.join(dir, 'app.log');
     this.echoToConsole = options?.echoToConsole ?? false;
+    this.consoleOutput = options?.consoleOutput ?? process.stdout;
   }
 
   get filePath(): string {
@@ -56,7 +82,7 @@ export class Logger {
       // 로그 실패가 앱 동작을 막으면 안 된다.
     }
     if (this.echoToConsole) {
-      console.log(line.trimEnd());
+      echo(line, this.consoleOutput);
     }
   }
 

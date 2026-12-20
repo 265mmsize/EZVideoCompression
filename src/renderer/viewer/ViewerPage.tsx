@@ -336,7 +336,8 @@ export function ViewerPage({
         <Button onClick={() => void openFolder()}>폴더 열기</Button>
         <span className="mx-1 h-5 w-px bg-[var(--c-border)]" />
         <Button
-          variant={surface === 'explorer' ? 'primary' : 'ghost'}
+          variant="ghost"
+          aria-pressed={surface === 'explorer'}
           onClick={() => setSurface((s) => (s === 'viewer' ? 'explorer' : 'viewer'))}
         >
           {surface === 'explorer' ? '뷰어로 돌아가기 (Ctrl+M)' : '탐색기 보기 (Ctrl+M)'}
@@ -350,7 +351,8 @@ export function ViewerPage({
         ).map(([m, label]) => (
           <Button
             key={m}
-            variant={mode === m && surface === 'viewer' ? 'primary' : 'ghost'}
+            variant="ghost"
+            aria-pressed={mode === m && surface === 'viewer'}
             onClick={() => {
               setMode(m);
               setSurface('viewer');
@@ -381,7 +383,7 @@ export function ViewerPage({
           </Button>
         )}
         <span className="mx-1 h-5 w-px bg-[var(--c-border)]" />
-        <Button variant={slideshow ? 'primary' : 'ghost'} onClick={() => setSlideshow((v) => !v)}>
+        <Button variant="ghost" aria-pressed={slideshow} onClick={() => setSlideshow((v) => !v)}>
           {slideshow ? '슬라이드쇼 정지 (Ctrl+0)' : '슬라이드쇼 (Ctrl+0)'}
         </Button>
         <select
@@ -396,7 +398,7 @@ export function ViewerPage({
             </option>
           ))}
         </select>
-        <Button variant={panel ? 'primary' : 'ghost'} onClick={() => setPanel((v) => !v)}>
+        <Button variant="ghost" aria-pressed={panel} onClick={() => setPanel((v) => !v)}>
           재생목록
         </Button>
         {onExit && (

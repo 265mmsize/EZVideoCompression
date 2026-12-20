@@ -1,0 +1,244 @@
+.video-editor-workspace {
+  --editor-accent: light-dark(#7945c4, #ba8aff);
+  --c-accent: var(--editor-accent);
+  overflow: hidden;
+  background: var(--c-bg);
+}
+.editor-topbar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 12px;
+  border-bottom: 1px solid var(--c-border);
+  background: var(--c-surface);
+  flex-wrap: wrap;
+}
+.editor-topbar input {
+  max-width: 200px;
+}
+.editor-preview {
+  min-height: 140px;
+  background: light-dark(#ececf2, #1d1e27);
+}
+.editor-preview img {
+  padding: 16px;
+}
+.editor-properties {
+  width: 300px;
+  flex-shrink: 0;
+  overflow: auto;
+  border-left: 1px solid var(--c-border);
+  padding: 14px;
+  background: var(--c-surface);
+}
+.editor-properties[data-open='false'] {
+  display: none;
+}
+.editor-property-rail {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 5px;
+  border-left: 1px solid var(--c-border);
+  background: var(--c-surface);
+  width: 62px;
+  flex-shrink: 0;
+}
+.editor-property-rail button {
+  padding: 10px 4px;
+  border-radius: 7px;
+  color: var(--c-muted);
+  font-size: 11px;
+}
+.editor-property-rail button[aria-pressed='true'] {
+  background: var(--c-accent-soft);
+  color: var(--c-text);
+  box-shadow: inset 2px 0 var(--editor-accent);
+}
+.editor-precision,
+.editor-filmstrip {
+  background: var(--c-surface);
+  border-top: 1px solid var(--c-border);
+  flex-shrink: 0;
+}
+.editor-precision summary,
+.editor-filmstrip summary {
+  cursor: pointer;
+  padding: 7px 12px;
+  font-size: 11px;
+  color: var(--c-muted);
+}
+.editor-timeline {
+  border-top: 1px solid var(--c-border);
+  padding: 8px 12px;
+  height: clamp(220px, 36vh, 360px);
+  display: flex;
+  flex-direction: column;
+  flex-shrink: 0;
+  background: var(--c-surface);
+  overflow: auto;
+}
+.editor-timeline-scroll {
+  flex: 1;
+  min-height: 100px;
+  max-height: none;
+  overflow: auto;
+  scrollbar-color: var(--c-border) transparent;
+}
+.editor-timeline [role='listitem'] {
+  border-radius: 8px;
+  isolation: isolate;
+}
+.editor-timeline [role='listitem'][data-selected='true'] {
+  outline: 2px solid var(--editor-accent);
+  outline-offset: 1px;
+  background: var(--c-accent-soft);
+  color: var(--c-text);
+}
+.editor-timeline [role='listitem'] > [title*='조절'] {
+  z-index: 5;
+  width: 9px;
+}
+.editor-timeline [role='listitem'][data-selected='true'] > [title*='조절'] {
+  background: var(--editor-accent);
+  border: 2px solid var(--c-surface);
+  border-radius: 4px;
+}
+.editor-timeline [role='listitem'] > span {
+  z-index: 2;
+  text-shadow: 0 1px 3px #000;
+  color: white;
+  pointer-events: none;
+}
+.editor-more {
+  position: relative;
+}
+.editor-more summary {
+  cursor: pointer;
+  padding: 7px 10px;
+  border: 1px solid var(--c-border);
+  border-radius: 7px;
+  font-size: 12px;
+}
+.editor-more[open] > div {
+  position: absolute;
+  top: 100%;
+  right: 0;
+  display: grid;
+  gap: 5px;
+  min-width: 200px;
+  padding: 8px;
+  background: var(--c-surface);
+  border: 1px solid var(--c-border);
+  box-shadow: var(--shadow-overlay);
+  z-index: 40;
+}
+.editor-context-menu {
+  min-width: 224px;
+  border-radius: 9px;
+  padding: 6px;
+  box-shadow: 0 12px 36px #0005;
+}
+.editor-context-menu button {
+  min-height: 34px;
+  border-radius: 5px;
+  padding: 7px 10px;
+}
+.editor-context-menu button:focus-visible {
+  outline: 2px solid var(--c-accent);
+  outline-offset: -2px;
+  background: var(--c-surface-2);
+}
+.editor-clip-dialog {
+  color: var(--c-text);
+  background: var(--c-surface);
+  border: 1px solid var(--c-border);
+  padding: 24px;
+  border-radius: 12px;
+  width: min(400px, calc(100vw - 32px));
+  box-shadow: 0 16px 64px #0005;
+}
+.editor-clip-dialog::backdrop {
+  background: #0007;
+}
+.editor-clip-dialog h3 {
+  font-size: 18px;
+  margin-bottom: 20px;
+}
+.editor-clip-dialog label {
+  display: grid;
+  gap: 8px;
+}
+.editor-clip-dialog input {
+  border: 1px solid var(--c-border);
+  border-radius: 6px;
+  padding: 9px;
+  background: var(--c-bg);
+}
+.editor-clip-dialog p {
+  color: var(--c-muted);
+  font-size: 12px;
+  margin-top: 12px;
+}
+.editor-clip-dialog footer {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 24px;
+}
+@media (max-width: 1050px) {
+  .editor-properties[data-open='true'] {
+    position: absolute;
+    right: 70px;
+    top: 0;
+    bottom: 0;
+    z-index: 35;
+    box-shadow: -10px 0 30px #0003;
+  }
+}
+
+.editor-preview-menu {
+  position: absolute;
+  z-index: 30;
+  left: 12px;
+  top: 12px;
+  background: var(--c-surface);
+  border: 1px solid var(--c-border);
+  border-radius: 7px;
+  padding: 6px 12px;
+  font-size: 12px;
+}
+
+.editor-property-rail {
+  width: 70px;
+}
+.editor-property-rail button {
+  white-space: nowrap;
+  font-size: 10px;
+  padding-inline: 2px;
+}
+.editor-context-menu kbd {
+  font-family: inherit;
+  font-size: 10px;
+}
+.editor-preview > img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+.editor-playhead-marker {
+  background: var(--c-text);
+}
+.editor-playhead-marker::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: -5px;
+  width: 12px;
+  height: 15px;
+  border-radius: 5px 5px 0 0;
+  background: var(--c-text);
+  clip-path: polygon(0 0, 100% 0, 100% 65%, 50% 100%, 0 65%);
+}

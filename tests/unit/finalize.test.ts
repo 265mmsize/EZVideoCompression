@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   finalizeFile,
   isSamePath,
@@ -21,10 +21,40 @@ beforeEach(() => {
   dir = fs.mkdtempSync(path.join(os.tmpdir(), 'vslim-unit-'));
 });
 afterEach(() => {
+  vi.restoreAllMocks();
   fs.rmSync(dir, { recursive: true, force: true });
 });
 
 describe('출력 파일 확정과 원본 보호', () => {
+  it('does not overwrite a concurrently created target when links are unsupported and an existence check is stale', async () => {
+    const temp = tempOutputPath(dir, 'race', '12345678', 'mp4');
+    const target = path.join(dir, 'race.mp4');
+    fs.writeFileSync(temp, 'new-output');
+    vi.spyOn(fs.promises, 'link').mockImplementation(async () => {
+      fs.writeFileSync(target, 'competing-user-file');
+      throw Object.assign(new Error('no links'), { code: 'ENOTSUP' });
+    });
+    const exists = fs.existsSync;
+    vi.spyOn(fs, 'existsSync').mockImplementation((value) =>
+      value === target ? false : exists(value),
+    );
+    await expect(finalizeFile(temp, target)).rejects.toMatchObject(
+      expect.objectContaining({ code: 'OUTPUT_PATH_CONFLICT' }),
+    );
+    expect(fs.readFileSync(target, 'utf8')).toBe('competing-user-file');
+    expect(fs.readFileSync(temp, 'utf8')).toBe('new-output');
+  });
+  it('finishes an output without links using exclusive creation and removes only its own temporary file', async () => {
+    const temp = tempOutputPath(dir, 'fallback', '12345678', 'mp4');
+    const target = path.join(dir, 'fallback.mp4');
+    fs.writeFileSync(temp, 'new-output');
+    vi.spyOn(fs.promises, 'link').mockImplementation(async () => {
+      throw Object.assign(new Error('no links'), { code: 'ENOTSUP' });
+    });
+    await finalizeFile(temp, target);
+    expect(fs.readFileSync(target, 'utf8')).toBe('new-output');
+    expect(fs.existsSync(temp)).toBe(false);
+  });
   it('이름이 겹치면 " (2)" 번호를 붙인다', () => {
     const input = path.join(dir, 'clip.mp4');
     fs.writeFileSync(input, 'x');
@@ -39,20 +69,20 @@ describe('출력 파일 확정과 원본 보호', () => {
     expect(path.basename(p)).toBe('clip (2).mp4');
   });
 
-  it('확정은 기존 파일을 덮어쓰지 않는다', () => {
+  it('확정은 기존 파일을 덮어쓰지 않는다', async () => {
     const temp = path.join(dir, '.a.vslim-tmp-12345678.mp4');
     const final = path.join(dir, 'a-slim.mp4');
     fs.writeFileSync(temp, 'new');
     fs.writeFileSync(final, 'old');
-    expect(() => finalizeFile(temp, final)).toThrow(AppError);
+    await expect(finalizeFile(temp, final)).rejects.toThrow(AppError);
     expect(fs.readFileSync(final, 'utf8')).toBe('old');
   });
 
-  it('정상 확정 시 임시 파일은 사라지고 결과가 최종 이름으로 남는다', () => {
+  it('정상 확정 시 임시 파일은 사라지고 결과가 최종 이름으로 남는다', async () => {
     const temp = tempOutputPath(dir, 'b-slim', '12345678-aaaa', 'mkv');
     const final = path.join(dir, 'b-slim.mkv');
     fs.writeFileSync(temp, 'data');
-    finalizeFile(temp, final);
+    await finalizeFile(temp, final);
     expect(fs.existsSync(temp)).toBe(false);
     expect(fs.readFileSync(final, 'utf8')).toBe('data');
   });

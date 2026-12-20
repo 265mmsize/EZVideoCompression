@@ -166,6 +166,30 @@ export const MIGRATIONS: readonly Migration[] = [
       );
     `,
   },
+  {
+    version: 5,
+    description: '영상 컬렉션 메타데이터와 시청 기록',
+    up: `CREATE TABLE cinema_movies (
+      path_key TEXT PRIMARY KEY, info_json TEXT, poster_file TEXT,
+      watchlist INTEGER NOT NULL DEFAULT 0, watched INTEGER NOT NULL DEFAULT 0,
+      position_ms REAL NOT NULL DEFAULT 0, last_played_at TEXT
+    ); CREATE INDEX idx_cinema_played ON cinema_movies(last_played_at);`,
+  },
+  {
+    version: 6,
+    description: '온라인 자막 보관과 영상 바인딩',
+    up: `CREATE TABLE online_subtitles (
+      id TEXT PRIMARY KEY,media_key TEXT NOT NULL,provider_file_id INTEGER NOT NULL,
+      source_size REAL NOT NULL,source_mtime REAL NOT NULL,disk_name TEXT NOT NULL,
+      file_name TEXT NOT NULL,language TEXT NOT NULL,created_at TEXT NOT NULL
+    ); CREATE INDEX idx_online_subtitles_media ON online_subtitles(media_key,created_at);`,
+  },
+  {
+    version: 7,
+    description: '프로젝트 목록과 라이브러리 루트 집계 인덱스',
+    up: `CREATE INDEX idx_edit_projects_updated ON edit_projects(updated_at DESC);
+      CREATE INDEX idx_library_root_missing ON library_items(root_id,missing);`,
+  },
 ];
 
 export const LATEST_SCHEMA_VERSION = MIGRATIONS[MIGRATIONS.length - 1]?.version ?? 0;

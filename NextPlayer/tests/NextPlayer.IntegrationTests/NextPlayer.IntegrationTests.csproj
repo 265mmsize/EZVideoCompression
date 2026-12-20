@@ -1,0 +1,8 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup><IsTestProject>true</IsTestProject><IsPackable>false</IsPackable></PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../src/NextPlayer.Infrastructure/NextPlayer.Infrastructure.csproj" />
+    <PackageReference Include="VideoLAN.LibVLC.Windows"/>
+    <PackageReference Include="xunit"/><PackageReference Include="xunit.runner.visualstudio" PrivateAssets="all"/><PackageReference Include="Microsoft.NET.Test.Sdk"/>
+  </ItemGroup>
+</Project>

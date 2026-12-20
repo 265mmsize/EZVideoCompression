@@ -1,0 +1,107 @@
+.audio-editor {
+  padding: 24px;
+  color: var(--c-text);
+  max-width: 1800px;
+  margin: auto;
+}
+.audio-editor header,
+.audio-tools,
+.audio-meta,
+.audio-preview {
+  display: flex;
+  gap: 14px;
+  align-items: center;
+  flex-wrap: wrap;
+  margin-bottom: 16px;
+}
+.audio-editor header > div {
+  flex: 1;
+}
+.audio-editor h2 {
+  font-size: 24px;
+  margin: 0 0 8px;
+}
+.audio-editor p,
+.audio-editor small {
+  color: var(--c-muted);
+  overflow-wrap: anywhere;
+}
+.audio-editor button,
+.audio-editor select,
+.audio-editor input[type='number'] {
+  padding: 8px 12px;
+  border-radius: 7px;
+  border: 1px solid var(--c-border, #617080);
+  background: var(--c-surface-2, #202b39);
+  color: inherit;
+}
+.audio-editor button:disabled {
+  opacity: 0.45;
+}
+.audio-editor button:focus-visible,
+.audio-editor input:focus-visible,
+.audio-editor select:focus-visible {
+  outline: 2px solid #38bdf8;
+  outline-offset: 3px;
+}
+.audio-edit-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 260px;
+  gap: 24px;
+}
+.audio-edit-grid main {
+  min-width: 0;
+}
+.audio-edit-grid aside {
+  padding: 18px;
+  border: 1px solid var(--c-border, #617080);
+  border-radius: 12px;
+}
+.audio-edit-grid aside label {
+  display: grid;
+  gap: 8px;
+  margin: 18px 0;
+}
+.audio-wave {
+  width: 100%;
+  height: clamp(200px, 32vh, 400px);
+  color: #279dc6;
+  background: var(--c-surface, #101a25);
+  border-radius: 10px;
+  touch-action: none;
+  cursor: crosshair;
+  overflow: hidden;
+}
+.audio-ruler {
+  display: flex;
+  justify-content: space-between;
+  font-variant-numeric: tabular-nums;
+  font-size: 12px;
+  padding: 8px 0 16px;
+}
+.audio-tools input[type='number'] {
+  width: 112px;
+}
+.audio-editor input[type='range'] {
+  accent-color: #279dc6;
+}
+.audio-preview {
+  margin-top: 24px;
+}
+.audio-preview audio {
+  width: 100%;
+}
+.audio-empty {
+  padding: 100px 24px;
+  text-align: center;
+  border: 1px dashed var(--c-border, #617080);
+  border-radius: 12px;
+}
+@media (max-width: 1000px) {
+  .audio-edit-grid {
+    grid-template-columns: 1fr;
+  }
+  .audio-editor {
+    padding: 16px;
+  }
+}

@@ -152,9 +152,10 @@ export function atempoChain(speed: number): string[] {
   return out.filter((f) => f !== 'atempo=1.000' || out.length === 1);
 }
 
-/** 필터 그래프 안의 경로·문자열 인자 이스케이프 (역슬래시는 슬래시로, 구분 문자는 \\ 로) */
+/** Two parsers: filter option first, then filtergraph. spawn adds no shell escaping layer. */
 export function escapeFilterArg(p: string): string {
-  return p.replace(/\\/g, '/').replace(/([:,;[\]'])/g, '\\$1');
+  const option = p.replace(/\\/g, '/').replace(/[:']/g, '\\$&');
+  return option.replace(/[\\'[\],;]/g, '\\$&');
 }
 
 function hexColor(hex: string): string {

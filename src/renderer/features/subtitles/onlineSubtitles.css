@@ -1,0 +1,150 @@
+@layer components {
+  .online-subtitles {
+    width: min(820px, 100%);
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+  }
+  .online-subtitles p,
+  .online-subtitles footer {
+    font-size: 12px;
+    line-height: 1.75;
+    color: var(--c-muted);
+  }
+  .online-subtitles-heading {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 12px;
+    font-size: 12px;
+  }
+  .online-subtitles label:not(.online-subtitles-check) {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    font-size: 12px;
+    min-width: 0;
+  }
+  .online-subtitles input:not([type='checkbox']),
+  .online-subtitles select {
+    width: 100%;
+    border: 1px solid var(--c-border);
+    border-radius: 6px;
+    padding: 8px 10px;
+    background: var(--c-surface);
+    color: var(--c-text);
+  }
+  .online-subtitles input:disabled,
+  .online-subtitles select:disabled {
+    opacity: 0.55;
+  }
+  .online-subtitles-search {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 150px auto;
+    gap: 10px;
+    align-items: end;
+  }
+  .online-subtitles-settings {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    border: 1px solid var(--c-border);
+    border-radius: 8px;
+    padding: 16px;
+  }
+  .online-subtitles-account {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 12px;
+  }
+  .online-subtitles-check {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 13px;
+  }
+  .online-subtitles .online-subtitles-note {
+    font-size: 11px;
+  }
+  .online-subtitles .online-subtitles-error {
+    color: var(--c-danger, #b83c4d);
+    background: var(--c-surface-2);
+    border-radius: 6px;
+    padding: 10px 12px;
+  }
+  .online-subtitles .online-subtitles-notice {
+    color: var(--c-text);
+    background: var(--c-surface-2);
+    border-radius: 6px;
+    padding: 10px 12px;
+  }
+  .online-subtitles-results article {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 18px;
+    padding: 14px 0;
+    border-bottom: 1px solid var(--c-border);
+  }
+  .online-subtitles-results article > div {
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+  .online-subtitles-results strong {
+    font-size: 14px;
+  }
+  .online-subtitles-results .online-subtitles-release {
+    color: var(--c-text);
+    margin: 4px 0;
+  }
+  .online-subtitles-results small {
+    color: var(--c-muted);
+    font-size: 11px;
+  }
+  .online-subtitles-empty {
+    padding: 24px;
+    text-align: center;
+    background: var(--c-surface-2);
+    border-radius: 8px;
+  }
+  .online-subtitles-saved {
+    padding: 12px;
+    border: 1px solid var(--c-border);
+    border-radius: 7px;
+  }
+  .online-subtitles-saved h3 {
+    font-size: 13px;
+    font-weight: 600;
+  }
+  .online-subtitles-saved article {
+    display: flex;
+    gap: 12px;
+    justify-content: space-between;
+    align-items: center;
+    font-size: 12px;
+    margin-top: 8px;
+  }
+  .online-subtitles-saved article span {
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+  .online-subtitles footer {
+    border-top: 1px solid var(--c-border);
+    padding-top: 12px;
+    font-size: 11px;
+  }
+  @media (max-width: 800px) {
+    .online-subtitles-search {
+      grid-template-columns: 1fr 120px;
+    }
+    .online-subtitles-search > button {
+      grid-column: 1/-1;
+    }
+    .online-subtitles-account {
+      grid-template-columns: 1fr;
+    }
+    .online-subtitles-results article {
+      align-items: start;
+    }
+  }
+}

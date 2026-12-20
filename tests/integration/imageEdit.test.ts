@@ -91,6 +91,19 @@ describe('열기와 미리보기', () => {
 });
 
 describe('저장', () => {
+  it.each(['bmp', 'gif'] as const)('%s를 실제 인코딩하고 원본을 보존한다', async (format) => {
+    const src = makeImage(`format-${format}.png`, ['-pix_fmt', 'rgb24']);
+    const before = sha256(src);
+    const result = await ws.services.imageEdit.exportImage({
+      path: src,
+      ops: DEFAULT_OPS,
+      format,
+      quality: 90,
+      target: { kind: 'suffix', suffix: '-export' },
+    });
+    expect(probeImage(result.outputPath)).toMatchObject({ width: 640, height: 480, codec: format });
+    expect(sha256(src)).toBe(before);
+  });
   it('자르기·회전·크기 조정·보정을 적용한 새 파일을 만들고, 원본은 바이트 단위로 같다', async () => {
     const src = makeImage('편집 대상.png', ['-pix_fmt', 'rgb24']);
     const before = sha256(src);

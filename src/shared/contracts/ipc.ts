@@ -1,3 +1,8 @@
+import type { CaptureCommand, CaptureOptions, CaptureWorkspace } from '../capture';
+import type { AudioEditorSource, AudioEditRequest, AudioEditJob } from '../audioEditor';
+import type { DspSettings } from '../audioDsp';
+import type { MusicTrack } from '../music';
+import type { OnlineBrowserCommand, OnlineBrowserStatus } from '../onlineBrowser';
 /**
  * IPC 계약 (Renderer ↔ Preload ↔ Main).
  *
@@ -5,6 +10,30 @@
  * - Main 은 src/shared/schemas/ipc.schemas.ts 의 zod 스키마로 모든 요청을 검증한다.
  * - Renderer 는 contextBridge 로 노출된 제한된 함수만 호출할 수 있다.
  */
+import type { CinemaImportState } from '../cinema';
+import type { PlexConfig, PlexStatus, PlexLibrary, PlexPage, PlexListRequest } from '../plex';
+import type {
+  TranslatorConfig,
+  TranslatorStatus,
+  TranslateCaptionRequest,
+  DualCaptionRequest,
+} from '../translation';
+import type {
+  OnlineSubtitleSettings,
+  OnlineSubtitleConfig,
+  OnlineSubtitleCandidate,
+  OnlineSubtitleDocument,
+  OnlineSubtitleApplied,
+  SubtitleLanguage,
+} from '../onlineSubtitles';
+import type {
+  CinemaCatalog,
+  CinemaMovie,
+  CinemaQuery,
+  MovieInfo,
+  MovieCandidate,
+  MovieProviderStatus,
+} from '../cinema';
 import type {
   AddResult,
   AppSettings,
@@ -38,15 +67,164 @@ import type {
   MediaLabel,
   MediaRef,
   MediaSource,
+  NativePlayerStatus,
+  PlayerStatus,
+  PlayerCommand,
   PreviewAsset,
   PreviewProgress,
   QueueState,
   ToolStatus,
 } from '../types/domain';
 import type { AppErrorPayload } from '../types/errors';
+import type { AuthStatus } from '../auth';
+import type { YouTubeTarget } from '../youtube';
+import type { NasConnection, NasListing } from '../nas';
+import type { NasDirectory, NasFileOperation, NasFileTask, NasTrashItem } from '../nas';
 
 /** 요청 → 응답 채널 */
 export interface InvokeContract {
+  'plex:status': { request: void; response: PlexStatus };
+  'plex:configure': { request: PlexConfig; response: PlexStatus };
+  'plex:sections': { request: { context: string }; response: PlexLibrary[] };
+  'plex:list': { request: PlexListRequest; response: PlexPage };
+  'plex:poster': { request: { context: string; itemId: string }; response: string | null };
+  'plex:play': {
+    request: { context: string; itemId: string; resume: boolean };
+    response: PlayerStatus;
+  };
+  'plex:watched': {
+    request: { context: string; itemId: string; watched: boolean };
+    response: { updated: boolean };
+  };
+  'translator:status': { request: void; response: TranslatorStatus };
+  'translator:configure': { request: TranslatorConfig; response: TranslatorStatus };
+  'translator:translate': { request: TranslateCaptionRequest; response: { texts: string[] } };
+  'player:dualCaption': { request: DualCaptionRequest; response: PlayerStatus };
+  'subtitles:online.status': { request: void; response: OnlineSubtitleSettings };
+  'subtitles:online.configure': { request: OnlineSubtitleConfig; response: OnlineSubtitleSettings };
+  'subtitles:online.search': {
+    request: { itemId: string; query: string; language: SubtitleLanguage };
+    response: OnlineSubtitleCandidate[];
+  };
+  'subtitles:online.download': {
+    request: {
+      itemId: string;
+      candidateId: string;
+      target: 'browser' | 'native';
+      saveBesideVideo?: boolean;
+    };
+    response: OnlineSubtitleApplied;
+  };
+  'subtitles:online.apply': {
+    request: { itemId: string; subtitleId: string; target: 'browser' | 'native' };
+    response: OnlineSubtitleApplied;
+  };
+  'subtitles:online.saved': { request: { itemId: string }; response: OnlineSubtitleDocument[] };
+  'subtitles:online.saveSidecar': {
+    request: { itemId: string; subtitleId: string };
+    response: { fileName: string };
+  };
+  'cinema:import.start': { request: { ids: string[] }; response: CinemaImportState };
+  'cinema:import.cancel': { request: void; response: CinemaImportState };
+  'cinema:import.status': { request: void; response: CinemaImportState };
+  'cinema:nas.add': { request: { id: string }; response: LibraryRoot };
+  'cinema:query': { request: CinemaQuery; response: CinemaCatalog };
+  'cinema:get': { request: { id: string }; response: CinemaMovie };
+  'cinema:save': { request: { id: string; info: MovieInfo }; response: CinemaMovie };
+  'cinema:flags': {
+    request: { id: string; watchlist?: boolean; watched?: boolean };
+    response: CinemaMovie;
+  };
+  'cinema:sidecar': { request: { id: string }; response: CinemaMovie };
+  'cinema:poster': { request: { id: string }; response: CinemaMovie | null };
+  'cinema:provider.status': { request: void; response: MovieProviderStatus };
+  'cinema:provider.configure': {
+    request: { enabled: boolean; token?: string };
+    response: MovieProviderStatus;
+  };
+  'cinema:search': { request: { query: string }; response: MovieCandidate[] };
+  'cinema:match': { request: { id: string; movieId: number }; response: CinemaMovie };
+  'cinema:play': { request: { id: string; resume: boolean }; response: PlayerStatus };
+  'cinema:sync': { request: { rootId: string | null }; response: { queued: number } };
+  'audioEdit:open': { request: void; response: AudioEditorSource | null };
+  'audioEdit:nas.open': {
+    request: { id: string; relativePath: string };
+    response: AudioEditorSource;
+  };
+  'audioEdit:waveform': {
+    request: { sourceId: string; trackIndex: number };
+    response: AudioEditJob;
+  };
+  'audioEdit:preview': { request: AudioEditRequest; response: AudioEditJob };
+  'audioEdit:export': { request: AudioEditRequest; response: AudioEditJob | null };
+  'audioEdit:status': { request: { id: string }; response: AudioEditJob };
+  'audioEdit:cancel': { request: void; response: void };
+  'player:dsp': { request: DspSettings; response: PlayerStatus };
+  'music:folder': { request: void; response: { tracks: MusicTrack[]; added: number } | null };
+  'music:nasFolder': {
+    request: { id: string; relativePath: string };
+    response: { tracks: MusicTrack[]; added: number };
+  };
+  'music:cancel': { request: void; response: void };
+  'music:pick': { request: void; response: MusicTrack[] | null };
+  'music:nas': { request: { id: string; relativePath: string }; response: MusicTrack[] };
+  'music:native': { request: { id: string }; response: PlayerStatus };
+  'online:browser': { request: OnlineBrowserCommand; response: OnlineBrowserStatus };
+  'youtube:openExternal': { request: YouTubeTarget; response: { opened: boolean } };
+  'youtube:openMusic': { request: void; response: { opened: boolean } };
+  'youtube:clipboardUrl': { request: void; response: string | null };
+  'auth:status': { request: void; response: AuthStatus };
+  'auth:unlock': { request: { password: string }; response: AuthStatus };
+  'auth:lock': { request: void; response: AuthStatus };
+  'auth:configure': {
+    request: { currentPassword: string; primaryPassword: string; coverPassword: string };
+    response: AuthStatus;
+  };
+  'auth:disable': { request: { currentPassword: string }; response: AuthStatus };
+  'nas:list': { request: void; response: NasConnection[] };
+  'nas:directory': {
+    request: { id: string; relativePath: string; offset: number; foldersOnly?: boolean };
+    response: NasDirectory;
+  };
+  'nas:files.start': { request: NasFileOperation; response: NasFileTask };
+  'nas:files.tasks': { request: void; response: NasFileTask[] };
+  'nas:files.cancel': { request: { id: string }; response: NasFileTask };
+  'nas:files.trash': { request: { id: string }; response: NasTrashItem[] };
+  'nas:files.upload': { request: { id: string; parent: string }; response: NasFileTask | null };
+  'nas:files.download': { request: { id: string; paths: string[] }; response: NasFileTask | null };
+  'nas:files.copyPath': { request: { id: string; paths: string[] }; response: { copied: boolean } };
+  'nas:files.explorer': {
+    request: { id: string; relativePath: string };
+    response: { opened: boolean };
+  };
+  'nas:credentials.status': {
+    request: { id: string };
+    response: { saved: boolean; username: string };
+  };
+  'nas:credentials.save': {
+    request: { id: string; username: string; password: string };
+    response: { saved: boolean; username: string };
+  };
+  'nas:credentials.remove': { request: { id: string }; response: { removed: boolean } };
+  'nas:save': { request: { name: string; path: string }; response: NasConnection };
+  'nas:remove': { request: { id: string }; response: { removed: boolean } };
+  'nas:browse': {
+    request: { id: string; relativePath: string; offset: number };
+    response: NasListing;
+  };
+  'nas:play': { request: { id: string; relativePath: string }; response: PlayerStatus };
+  'nas:explorer': { request: { id: string }; response: { opened: boolean } };
+  'nas:addLibrary': {
+    request: { id: string; relativePath: string; includeSubfolders: boolean };
+    response: LibraryRoot;
+  };
+  'player:status': { request: void; response: PlayerStatus };
+  'player:open': { request: { itemId: string }; response: PlayerStatus };
+  'player:command': { request: PlayerCommand; response: PlayerStatus };
+  'player:close': { request: void; response: PlayerStatus };
+  'native:status': { request: void; response: NativePlayerStatus };
+  'native:open': { request: { itemId: string }; response: NativePlayerStatus };
+  'native:stop': { request: void; response: NativePlayerStatus };
   'app:info': {
     request: void;
     response: { version: string; platform: string; isPackaged: boolean };
@@ -212,9 +390,10 @@ export interface InvokeContract {
   'capture:sources': { request: void; response: CaptureSource[] };
   /** 화면·창 캡처 → PNG 저장 (사진 폴더 아래 'VideoSlim 캡처') */
   'capture:take': {
-    request: { sourceId: string; delaySec: number; hideApp: boolean };
+    request: { sourceId: string; delaySec: number; hideApp: boolean; options?: CaptureOptions };
     response: CaptureResult;
   };
+  'capture:workspace': { request: CaptureCommand; response: CaptureWorkspace };
 
   // ----- 영상 편집기 (1.4.0) -----
   /** 뷰어: 이미지 또는 ZIP/CBZ 파일 고르기 */
@@ -295,6 +474,7 @@ export interface InvokeContract {
     request: {
       projectId: string;
       mode: EditRenderMode;
+      expectedRevision?: string;
       target: ImageExportTarget | null;
       range?: { startSec: number; endSec: number } | null;
     };
@@ -309,6 +489,13 @@ export interface InvokeContract {
 
 /** 메인 → 렌더러 푸시 이벤트 */
 export interface EventContract {
+  'capture:completed': string;
+  'capture:requested': void;
+  'cinema:import.changed': CinemaImportState;
+  'nas:files.changed': NasFileTask;
+  'auth:changed': AuthStatus;
+  'player:changed': PlayerStatus;
+  'native:changed': NativePlayerStatus;
   'job:changed': JobView;
   'job:removed': { id: string };
   'queue:changed': QueueState;
@@ -339,6 +526,89 @@ export interface VideoSlimApi {
 
 export const CHANNEL_NAMES = {
   invoke: [
+    'plex:status',
+    'plex:configure',
+    'plex:sections',
+    'plex:list',
+    'plex:poster',
+    'plex:play',
+    'plex:watched',
+    'translator:status',
+    'translator:configure',
+    'translator:translate',
+    'player:dualCaption',
+    'subtitles:online.status',
+    'subtitles:online.configure',
+    'subtitles:online.search',
+    'subtitles:online.download',
+    'subtitles:online.apply',
+    'subtitles:online.saved',
+    'subtitles:online.saveSidecar',
+    'cinema:import.start',
+    'cinema:import.cancel',
+    'cinema:import.status',
+    'cinema:nas.add',
+    'cinema:query',
+    'cinema:get',
+    'cinema:save',
+    'cinema:flags',
+    'cinema:sidecar',
+    'cinema:poster',
+    'cinema:provider.status',
+    'cinema:provider.configure',
+    'cinema:search',
+    'cinema:match',
+    'cinema:play',
+    'cinema:sync',
+    'audioEdit:open',
+    'audioEdit:nas.open',
+    'audioEdit:waveform',
+    'audioEdit:preview',
+    'audioEdit:export',
+    'audioEdit:status',
+    'audioEdit:cancel',
+    'player:dsp',
+    'music:folder',
+    'music:nasFolder',
+    'music:cancel',
+    'music:pick',
+    'music:nas',
+    'music:native',
+    'online:browser',
+    'youtube:openExternal',
+    'youtube:openMusic',
+    'youtube:clipboardUrl',
+    'auth:status',
+    'auth:unlock',
+    'auth:lock',
+    'auth:configure',
+    'auth:disable',
+    'nas:list',
+    'nas:directory',
+    'nas:files.start',
+    'nas:files.tasks',
+    'nas:files.cancel',
+    'nas:files.trash',
+    'nas:files.upload',
+    'nas:files.download',
+    'nas:files.copyPath',
+    'nas:files.explorer',
+    'nas:credentials.status',
+    'nas:credentials.save',
+    'nas:credentials.remove',
+    'nas:save',
+    'nas:remove',
+    'nas:browse',
+    'nas:play',
+    'nas:explorer',
+    'nas:addLibrary',
+    'player:status',
+    'player:open',
+    'player:command',
+    'player:close',
+    'native:status',
+    'native:open',
+    'native:stop',
     'app:info',
     'tools:status',
     'tools:recheck',
@@ -412,6 +682,7 @@ export const CHANNEL_NAMES = {
     'image:pickSavePath',
     'capture:sources',
     'capture:take',
+    'capture:workspace',
     'edit:projects.list',
     'edit:project.create',
     'edit:project.get',
@@ -432,6 +703,13 @@ export const CHANNEL_NAMES = {
     'edit:pickExportPath',
   ] satisfies InvokeChannel[],
   events: [
+    'capture:completed',
+    'capture:requested',
+    'cinema:import.changed',
+    'nas:files.changed',
+    'auth:changed',
+    'player:changed',
+    'native:changed',
     'job:changed',
     'job:removed',
     'queue:changed',

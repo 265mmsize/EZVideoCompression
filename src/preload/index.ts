@@ -8,6 +8,8 @@
  * - sandbox 프리로드이므로 import 는 electron 모듈과 계약 상수로 제한한다.
  */
 import { contextBridge, ipcRenderer, webUtils } from 'electron';
+import { encodeIpcError } from '../shared/ipcError';
+import type { AppErrorPayload } from '../shared/types/errors';
 import {
   CHANNEL_NAMES,
   type EventChannel,
@@ -26,7 +28,10 @@ const api: VideoSlimApi = {
       { ok: true; data: unknown } | { ok: false; error: { code: string; detail: string | null } };
     if (!res.ok) {
       // 오류는 구조화된 형태로 렌더러에 전달한다. Error 객체의 스택은 노출하지 않는다.
-      const err = new Error(res.error.code) as Error & { code: string; detail: string | null };
+      const err = new Error(encodeIpcError(res.error as AppErrorPayload)) as Error & {
+        code: string;
+        detail: string | null;
+      };
       err.code = res.error.code;
       err.detail = res.error.detail;
       throw err;

@@ -72,10 +72,12 @@ test('재생목록 이름 칸에 숫자를 입력해도 보기 모드가 바뀌�
   await input.fill('2');
   await expect(input).toHaveValue('2');
   // 1장 보기가 그대로 켜져 있고, 2장 보기는 켜지지 않았다
-  await expect(page.getByRole('button', { name: '1장 (1)' })).toHaveClass(
-    /bg-\[var\(--c-accent\)\]/,
+  await expect(page.getByRole('button', { name: '1장 (1)' })).toHaveAttribute(
+    'aria-pressed',
+    'true',
   );
-  await expect(page.getByRole('button', { name: '2장 (2)' })).not.toHaveClass(
-    /bg-\[var\(--c-accent\)\]/,
+  await expect(page.getByRole('button', { name: '2장 (2)' })).toHaveAttribute(
+    'aria-pressed',
+    'false',
   );
 });

@@ -20,7 +20,7 @@ test('패키지된 앱이 asar 에서 렌더러를 로드하고 FFmpeg 상태를
   });
   try {
     const page = await app.firstWindow();
-    await expect(page.getByRole('heading', { name: 'VideoSlim Desktop' })).toBeVisible({
+    await expect(page.getByRole('complementary', { name: '앱 탐색' })).toContainText('VideoSlim', {
       timeout: 30_000,
     });
     await expect(page.getByText('FFmpeg 를 사용할 수 없어')).toHaveCount(0);

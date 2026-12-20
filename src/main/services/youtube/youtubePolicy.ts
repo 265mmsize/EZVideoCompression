@@ -33,7 +33,18 @@ export function isYouTubeRequest(url: string): boolean {
   } catch {
     return false;
   }
-  return u.protocol === 'https:' && isYouTubeHost(u.hostname);
+  return (
+    u.protocol === 'https:' && !u.username && !u.password && !u.port && isYouTubeHost(u.hostname)
+  );
+}
+
+export function isYouTubeEmbedRequest(url: string): boolean {
+  if (!isYouTubeRequest(url)) return false;
+  const target = new URL(url);
+  return (
+    ['www.youtube-nocookie.com', 'www.youtube.com'].includes(target.hostname) &&
+    /^\/embed\/[A-Za-z0-9_-]{11}$/.test(target.pathname)
+  );
 }
 
 /** 유튜브 요청은 임베드 설정이 켜져 있을 때만 허용 */

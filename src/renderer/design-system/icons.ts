@@ -1,0 +1,25 @@
+export const ICON_PATHS = {
+  library: 'M4 4h6v16H4z M14 4h6v7h-6z M14 15h6v5h-6z',
+  nas: 'M4 4h16v6H4z M4 14h16v6H4z M7 7h.01 M7 17h.01 M16 7h2 M16 17h2',
+  player: 'M9 6l10 6-10 6z M4 5v14',
+  viewer: 'M4 4h16v16H4z M4 16l5-5 4 4 3-3 4 4 M15 8h.01',
+  youtube: 'M21 8a3 3 0 0 0-3-3H6a3 3 0 0 0-3 3v8a3 3 0 0 0 3 3h12a3 3 0 0 0 3-3z M10 9l5 3-5 3z',
+  jobs: 'M4 7h16 M4 12h10 M4 17h7 M17 13l4 4-4 4 M21 17h-7',
+  video: 'M3 5h18v14H3z M7 5v14 M17 5v14 M3 9h4 M3 15h4 M17 9h4 M17 15h4',
+  editor: 'M15 4l5 5-11 11H4v-5z M12 7l5 5',
+  compare: 'M4 5h6v14H4z M14 5h6v14h-6z',
+  history: 'M3 11a9 9 0 1 1 2 7 M3 4v7h7 M12 7v5l3 2',
+  settings:
+    'M9 3h6l1 3 3 1 2 5-2 5-3 1-1 3H9l-1-3-3-1-2-5 2-5 3-1z M15 12a3 3 0 1 1-6 0 3 3 0 0 1 6 0',
+  collapse: 'M4 4h16v16H4z M9 4v16 M16 9l-3 3 3 3',
+  expand: 'M4 4h16v16H4z M9 4v16 M13 9l3 3-3 3',
+  plus: 'M12 5v14 M5 12h14',
+  folder: 'M3 7V5h6l2 2h10v13H3z',
+  file: 'M6 3h8l4 4v14H6z M14 3v5h4 M9 12h6 M9 16h6',
+  subtitles: 'M3 5h18v14H3z M6 11h4 M14 11h4 M6 15h7 M16 15h2',
+  close: 'M6 6l12 12 M18 6L6 18',
+  check: 'M5 12l4 4L19 6',
+  arrow: 'M5 12h14 M13 6l6 6-6 6',
+  help: 'M12 17h.01 M9 8a3 3 0 1 1 5 2c-2 1-2 2-2 3 M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0',
+} as const;
+export type IconName = keyof typeof ICON_PATHS;

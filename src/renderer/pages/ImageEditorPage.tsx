@@ -1,3 +1,11 @@
+import { useImageDialog } from './useImageDialog';
+import { ImageCaptureWorkspace } from './ImageCaptureWorkspace';
+import {
+  captureOptionsSchema,
+  type CaptureOptions,
+  type CaptureWorkspace,
+} from '../../shared/capture';
+import { ImageAnnotations } from './ImageAnnotations';
 /**
  * 이미지 편집 화면.
  *
@@ -54,9 +62,10 @@ const RATIO_PRESETS: { label: string; ratio: number | null }[] = [
 
 interface Props {
   initialPath: string | null;
+  captureRequest?: number;
 }
 
-export function ImageEditorPage({ initialPath }: Props): ReactNode {
+export function ImageEditorPage({ initialPath, captureRequest = 0 }: Props): ReactNode {
   const { tools } = useAppStore();
   const [info, setInfo] = useState<ImageInfo | null>(null);
   const [ops, setOps] = useState<ImageEditOps>(DEFAULT_EDIT_OPS);
@@ -74,24 +83,57 @@ export function ImageEditorPage({ initialPath }: Props): ReactNode {
   const [saving, setSaving] = useState(false);
   const [lastResult, setLastResult] = useState<ImageExportResult | null>(null);
   const [captureOpen, setCaptureOpen] = useState(false);
+  useEffect(() => {
+    if (captureRequest > 0) queueMicrotask(() => setCaptureOpen(true));
+  }, [captureRequest]);
+  const modelRef = useRef('');
+  useEffect(() => {
+    modelRef.current = (info?.path ?? '') + JSON.stringify(ops);
+  }, [info, ops]);
+  const persistedModel = useRef('');
+  const [workspace, setWorkspace] = useState<CaptureWorkspace | null>(null);
+  const [recentOpen, setRecentOpen] = useState(false);
+  const [ocrText, setOcrText] = useState<string | null>(null);
+  const [utilityBusy, setUtilityBusy] = useState(false);
+  const ocrDialog = useImageDialog(() => setOcrText(null), ocrText !== null);
+  const refreshWorkspace = useCallback(async () => {
+    const next = await libraryApi.captureWorkspace({ action: 'list' });
+    if (next) setWorkspace(next);
+  }, []);
+  useEffect(() => {
+    queueMicrotask(() => void refreshWorkspace());
+  }, [refreshWorkspace]);
   const webpAvailable = tools?.encoders.includes('libwebp') ?? false;
 
   // 열기
-  const load = useCallback(async (path: string): Promise<void> => {
-    const next = await libraryApi.imageOpen(path);
-    if (!next) return;
-    setInfo(next);
-    setOps(DEFAULT_EDIT_OPS);
-    setHistory({ past: [], future: [] });
-    setPreview(null);
-    setLastResult(null);
-    setCropMode(false);
-  }, []);
+  const loadRequest = useRef(0);
+  const load = useCallback(
+    async (path: string, editOps: ImageEditOps = DEFAULT_EDIT_OPS): Promise<void> => {
+      const request = ++loadRequest.current;
+      const next = await libraryApi.imageOpen(path);
+      if (!next || request !== loadRequest.current) return;
+      persistedModel.current = path + JSON.stringify(editOps);
+      setInfo(next);
+      setOps(editOps);
+      setHistory({ past: [], future: [] });
+      setPreview(null);
+      setLastResult(null);
+      setCropMode(false);
+    },
+    [],
+  );
 
   useEffect(() => {
     // 효과 안에서 바로 상태를 바꾸지 않도록 다음 틱으로 미룬다
     if (initialPath) queueMicrotask(() => void load(initialPath));
   }, [initialPath, load]);
+
+  useEffect(
+    () => () => {
+      loadRequest.current++;
+    },
+    [],
+  );
 
   // 미리보기 (디바운스). 같은 요청이 겹치면 메인이 이전 것을 취소한다.
   const seq = useRef(0);
@@ -106,8 +148,88 @@ export function ImageEditorPage({ initialPath }: Props): ReactNode {
         setPreviewBusy(false);
       });
     }, PREVIEW_DEBOUNCE_MS);
-    return () => clearTimeout(t);
+    return () => {
+      seq.current = mySeq + 1;
+      clearTimeout(t);
+    };
   }, [info, ops]);
+
+  const isCapture = !!info && !!workspace?.entries.some((e) => e.path === info.path);
+  useEffect(() => {
+    if (!info || !isCapture || persistedModel.current === info.path + JSON.stringify(ops)) return;
+    const timer = setTimeout(() => {
+      persistedModel.current = info.path + JSON.stringify(ops);
+      void libraryApi.captureWorkspace({ action: 'edit', path: info.path, ops }).then((w) => {
+        if (w) setWorkspace(w);
+      });
+    }, 400);
+    return () => clearTimeout(timer);
+  }, [info, ops, isCapture]);
+  const openRecent = async () => {
+    if (info && isCapture && persistedModel.current !== info.path + JSON.stringify(ops)) {
+      const next = await libraryApi.captureWorkspace({ action: 'edit', path: info.path, ops });
+      if (next) setWorkspace(next);
+      persistedModel.current = info.path + JSON.stringify(ops);
+    } else await refreshWorkspace();
+    setRecentOpen(true);
+  };
+  const updateWorkspace = (next: CaptureWorkspace) => {
+    if (
+      info &&
+      workspace?.entries.some((e) => e.path === info.path) &&
+      !next.entries.some((e) => e.path === info.path)
+    ) {
+      setInfo(null);
+      setPreview(null);
+    }
+    setWorkspace(next);
+  };
+  const imageUtility = async (action: 'copy' | 'ocr' | 'faces' | 'printImage') => {
+    if (!info) return;
+    const model = info.path + JSON.stringify(ops);
+    setUtilityBusy(true);
+    try {
+      const result = await libraryApi.captureWorkspace({ action, path: info.path, ops });
+      if (result) {
+        if (modelRef.current !== model) return;
+        if (action === 'faces') {
+          const faces = result.faces ?? [];
+          if (!faces.length) {
+            notify(
+              'info',
+              '얼굴을 찾지 못했습니다. 필요한 영역은 모자이크 도구로 직접 가려 주세요.',
+            );
+            return;
+          }
+          const annotations = [
+            ...(ops.annotations ?? []),
+            ...faces.map((f) => {
+              const x = Math.max(0, f.x - f.width * 0.12),
+                y = Math.max(0, f.y - f.height * 0.12);
+              return {
+                id: crypto.randomUUID(),
+                kind: 'mosaic' as const,
+                x,
+                y,
+                width: Math.min(1 - x, f.width * 1.24),
+                height: Math.min(1 - y, f.height * 1.24),
+                stroke: '#ffffff',
+                fill: 'none' as const,
+                strokeWidth: 1,
+                opacity: 1,
+                mosaicSize: 24,
+              };
+            }),
+          ].slice(0, 200);
+          apply({ annotations });
+          notify('info', '얼굴 모자이크를 추가했습니다. 놓친 얼굴과 가림 범위를 직접 확인하세요.');
+        } else if (action === 'ocr') setOcrText(result.text ?? '');
+        else if (action === 'copy') notify('info', '편집된 이미지를 클립보드에 복사했습니다.');
+      }
+    } finally {
+      setUtilityBusy(false);
+    }
+  };
 
   const apply = (patch: Partial<ImageEditOps> | ((o: ImageEditOps) => ImageEditOps)): void => {
     setHistory((h) => ({ past: [...h.past.slice(-49), ops], future: [] }));
@@ -140,7 +262,7 @@ export function ImageEditorPage({ initialPath }: Props): ReactNode {
     let exportTarget: ImageEditOps extends never
       ? never
       : Parameters<typeof libraryApi.imageExport>[0]['target'];
-    if (target.kind === 'suffix') {
+    if (target.kind === 'suffix' && !isCapture) {
       exportTarget = { kind: 'suffix', suffix };
     } else {
       const defaultName = `${stripExt(info.fileName)}${suffix}.${concrete === 'jpeg' ? 'jpg' : concrete}`;
@@ -148,6 +270,7 @@ export function ImageEditorPage({ initialPath }: Props): ReactNode {
       if (!picked) return;
       exportTarget = { kind: 'path', path: picked.path };
     }
+    const model = info.path + JSON.stringify(ops);
     setSaving(true);
     try {
       const res = await libraryApi.imageExport({
@@ -158,7 +281,11 @@ export function ImageEditorPage({ initialPath }: Props): ReactNode {
         target: exportTarget,
       });
       if (res) {
-        setLastResult(res);
+        if (modelRef.current === model) {
+          setLastResult(res);
+          await libraryApi.captureWorkspace({ action: 'edit', path: info.path, ops, saved: true });
+          await refreshWorkspace();
+        }
         notify('info', `저장됨: ${res.outputPath}`);
       }
     } finally {
@@ -169,8 +296,48 @@ export function ImageEditorPage({ initialPath }: Props): ReactNode {
   const onCaptured = async (path: string): Promise<void> => {
     setCaptureOpen(false);
     await load(path);
+    await refreshWorkspace();
   };
 
+  useEffect(() => {
+    const handler = (event: KeyboardEvent) => {
+      if (
+        (event.target as HTMLElement | null)?.closest(
+          'input, textarea, select, [contenteditable="true"], [role="dialog"], dialog[open]',
+        )
+      )
+        return;
+      if (!(event.ctrlKey || event.metaKey)) return;
+      const key = event.key.toLowerCase();
+      if (key === 'z') {
+        event.preventDefault();
+        if (event.shiftKey) redo();
+        else undo();
+      }
+      if (key === 'y') {
+        event.preventDefault();
+        redo();
+      }
+      if (key === 's') {
+        event.preventDefault();
+        void doExport({ kind: 'path' });
+      }
+      if (key === 'p') {
+        event.preventDefault();
+        if (!utilityBusy) void imageUtility('printImage');
+      }
+      if (key === 'c') {
+        event.preventDefault();
+        if (!utilityBusy) void imageUtility('copy');
+      }
+      if (key === 'n') {
+        event.preventDefault();
+        setCaptureOpen(true);
+      }
+    };
+    window.addEventListener('keydown', handler);
+    return () => window.removeEventListener('keydown', handler);
+  });
   return (
     <div className="flex h-full min-h-0 flex-col">
       <div className="flex flex-wrap items-center gap-2 border-b border-[var(--c-border)] px-4 py-2">
@@ -181,6 +348,30 @@ export function ImageEditorPage({ initialPath }: Props): ReactNode {
           이미지 열기
         </Button>
         <Button onClick={() => setCaptureOpen(true)}>화면 캡처</Button>
+        <Button
+          onClick={() => {
+            void openRecent();
+          }}
+        >
+          최근 캡처 · 설정
+        </Button>
+        <Button disabled={!info || utilityBusy} onClick={() => void imageUtility('printImage')}>
+          인쇄
+        </Button>
+        <Button disabled={!info || utilityBusy} onClick={() => void imageUtility('copy')}>
+          이미지 복사
+        </Button>
+        <Button disabled={!info || utilityBusy} onClick={() => void imageUtility('faces')}>
+          얼굴 모자이크
+        </Button>
+        <Button disabled={!info || utilityBusy} onClick={() => void imageUtility('ocr')}>
+          {utilityBusy ? '처리 중…' : '텍스트 추출'}
+        </Button>
+        {utilityBusy && (
+          <Button onClick={() => void libraryApi.captureWorkspace({ action: 'cancel' })}>
+            작업 취소
+          </Button>
+        )}
         <span className="mx-1 h-5 w-px bg-[var(--c-border)]" />
         <Button onClick={undo} disabled={history.past.length === 0} aria-label="실행 취소">
           실행 취소
@@ -220,17 +411,14 @@ export function ImageEditorPage({ initialPath }: Props): ReactNode {
                 ratio={ratio}
                 onChange={(c) => apply({ crop: c })}
               />
-            ) : preview ? (
-              <img
-                src={preview.url}
-                alt="편집 미리보기"
-                data-testid="editor-preview"
-                width={preview.previewWidth}
-                height={preview.previewHeight}
-                className="max-h-full max-w-full object-contain"
-              />
             ) : (
-              <span className="text-sm text-[var(--c-muted)]">미리보기 생성 중…</span>
+              <ImageAnnotations
+                key={info.path}
+                info={info}
+                preview={preview}
+                ops={ops}
+                onChange={(annotations) => apply({ annotations })}
+              />
             )}
           </div>
 
@@ -425,6 +613,8 @@ export function ImageEditorPage({ initialPath }: Props): ReactNode {
                     </option>
                     <option value="jpeg">JPEG</option>
                     <option value="png">PNG</option>
+                    <option value="bmp">BMP</option>
+                    <option value="gif">GIF (단일 이미지)</option>
                     <option value="webp" disabled={!webpAvailable}>
                       WebP{webpAvailable ? '' : ' (이 FFmpeg 에 없음)'}
                     </option>
@@ -437,7 +627,9 @@ export function ImageEditorPage({ initialPath }: Props): ReactNode {
                     min={1}
                     max={100}
                     value={quality}
-                    disabled={(format === 'keep' ? keepFormatOf(info.codec) : format) === 'png'}
+                    disabled={['png', 'bmp', 'gif'].includes(
+                      format === 'keep' ? keepFormatOf(info.codec) : format,
+                    )}
                     onChange={(e) => setQuality(Number(e.target.value))}
                     aria-label="저장 품질"
                   />
@@ -458,7 +650,7 @@ export function ImageEditorPage({ initialPath }: Props): ReactNode {
                   disabled={saving || !suffix}
                   onClick={() => void doExport({ kind: 'suffix' })}
                 >
-                  {saving ? '저장 중…' : '같은 폴더에 저장'}
+                  {saving ? '저장 중…' : isCapture ? '캡처 저장…' : '같은 폴더에 저장'}
                 </Button>
                 <Button disabled={saving} onClick={() => void doExport({ kind: 'path' })}>
                   다른 이름으로 저장…
@@ -497,6 +689,43 @@ export function ImageEditorPage({ initialPath }: Props): ReactNode {
         </div>
       )}
 
+      {ocrText !== null && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          ref={ocrDialog}
+          tabIndex={-1}
+          aria-label="추출한 텍스트"
+          className="absolute inset-0 z-40 flex items-center justify-center bg-black/60 p-6"
+        >
+          <div className="w-[700px] rounded-xl bg-[var(--c-surface)] p-5">
+            <h2>추출한 텍스트 · Windows 로컬 OCR</h2>
+            <p className="my-2 text-xs text-[var(--c-muted)]">
+              외부 서버에 이미지를 전송하지 않습니다. 인식 결과를 확인한 뒤 사용하세요.
+            </p>
+            <textarea
+              aria-label="OCR 결과"
+              className="h-72 w-full bg-[var(--c-surface-2)] p-3"
+              value={ocrText}
+              onChange={(e) => setOcrText(e.target.value)}
+            />
+            <Button onClick={() => void navigator.clipboard.writeText(ocrText)}>텍스트 복사</Button>
+            <Button onClick={() => setOcrText(null)}>닫기</Button>
+          </div>
+        </div>
+      )}
+      {recentOpen && workspace && (
+        <ImageCaptureWorkspace
+          workspace={workspace}
+          onChange={updateWorkspace}
+          onClose={() => setRecentOpen(false)}
+          onOpen={(path) => {
+            const row = workspace.entries.find((e) => e.path === path);
+            setRecentOpen(false);
+            void load(path, row?.ops ?? DEFAULT_EDIT_OPS);
+          }}
+        />
+      )}
       {captureOpen && (
         <CaptureDialog
           onClose={() => setCaptureOpen(false)}
@@ -791,22 +1020,34 @@ function CaptureDialog({
   const [delay, setDelay] = useState(0);
   const [hideApp, setHideApp] = useState(true);
   const [busy, setBusy] = useState(false);
+  const [options, setOptions] = useState<CaptureOptions>(captureOptionsSchema.parse({}));
 
   const refresh = useCallback(async (): Promise<void> => {
     const list = await libraryApi.captureSources();
     setSources(list ?? []);
+    const workspace = await libraryApi.captureWorkspace({ action: 'list' });
+    if (workspace) {
+      setOptions(workspace.settings.options);
+      setDelay(workspace.settings.delaySec);
+      setHideApp(workspace.settings.hideApp);
+    }
   }, []);
   useEffect(() => {
     queueMicrotask(() => void refresh());
   }, [refresh]);
 
+  const close = () => {
+    if (busy) void libraryApi.captureWorkspace({ action: 'cancel' });
+    onClose();
+  };
+  const dialogRef = useImageDialog(close);
   const take = async (): Promise<void> => {
     if (!selected) return;
     setBusy(true);
     try {
-      const res = await libraryApi.captureTake(selected, delay, hideApp);
+      const res = await libraryApi.captureTake(selected, delay, hideApp, options);
       if (res) {
-        notify('info', `캡처 저장됨: ${res.path}`);
+        notify('info', '캡처를 편집기에 열었습니다. 최근 캡처에 보관됩니다.');
         onCaptured(res.path);
       }
     } finally {
@@ -817,50 +1058,128 @@ function CaptureDialog({
   return (
     <div
       role="dialog"
+      ref={dialogRef}
+      tabIndex={-1}
+      aria-modal="true"
       aria-label="화면 캡처"
       className="absolute inset-0 z-20 flex items-center justify-center bg-black/50 p-6"
     >
       <div className="max-h-full w-[720px] overflow-auto rounded-lg border border-[var(--c-border)] bg-[var(--c-surface)] p-4 text-sm">
         <div className="mb-2 flex items-center justify-between">
           <h2 className="font-semibold">화면 캡처</h2>
-          <Button onClick={onClose}>닫기</Button>
+          <Button
+            onClick={() => {
+              if (busy) void libraryApi.captureWorkspace({ action: 'cancel' });
+              onClose();
+            }}
+          >
+            닫기
+          </Button>
         </div>
         <p className="mb-2 text-xs text-[var(--c-muted)]">
-          캡처 대상을 고르세요. PNG 로 사진 폴더의 "VideoSlim 캡처"에 저장되고 편집기에 열립니다.
-          네트워크로 보내지 않습니다.
+          캡처 대상을 고르세요. 앱 전용 최근 캡처에 보관되고 편집기에 열립니다. 저장 버튼으로 원하는
+          폴더에 내보낼 수 있습니다. 네트워크로 보내지 않습니다.
         </p>
+        <div className="my-3 flex flex-wrap items-center gap-3">
+          <label>
+            캡처 방식{' '}
+            <select
+              aria-label="캡처 방식"
+              value={options.mode}
+              onChange={(e) => {
+                setOptions((o) => ({ ...o, mode: e.target.value as CaptureOptions['mode'] }));
+                setSelected(null);
+              }}
+            >
+              <option value="source">화면 / 창 전체</option>
+              <option value="rectangle">사각 영역</option>
+              <option value="polygon">다각형 영역</option>
+              <option value="fixed">고정 크기</option>
+              <option value="unit">컨트롤 단위 (Windows 창)</option>
+              <option value="scroll">자동 스크롤 (Windows 창)</option>
+            </select>
+          </label>
+          {options.mode === 'fixed' && (
+            <>
+              <label>
+                너비{' '}
+                <input
+                  aria-label="고정 너비"
+                  type="number"
+                  min={16}
+                  max={16384}
+                  value={options.width}
+                  onChange={(e) => setOptions((o) => ({ ...o, width: Number(e.target.value) }))}
+                />
+              </label>
+              <label>
+                높이{' '}
+                <input
+                  aria-label="고정 높이"
+                  type="number"
+                  min={16}
+                  max={16384}
+                  value={options.height}
+                  onChange={(e) => setOptions((o) => ({ ...o, height: Number(e.target.value) }))}
+                />
+              </label>
+              {[
+                [640, 480],
+                [800, 600],
+                [1280, 720],
+                [1920, 1080],
+              ].map(([width, height]) => (
+                <Button
+                  key={width}
+                  onClick={() =>
+                    setOptions((o) => ({ ...o, width: width ?? 800, height: height ?? 600 }))
+                  }
+                >
+                  {width}×{height}
+                </Button>
+              ))}
+            </>
+          )}
+        </div>
         {sources === null ? (
           <p>대상 목록을 가져오는 중…</p>
         ) : sources.length === 0 ? (
           <p>캡처할 수 있는 화면이나 창이 없습니다.</p>
         ) : (
           <div className="grid grid-cols-3 gap-2" role="listbox" aria-label="캡처 대상">
-            {sources.map((s) => (
-              <button
-                key={s.id}
-                type="button"
-                role="option"
-                aria-selected={selected === s.id}
-                aria-label={s.name}
-                onClick={() => setSelected(s.id)}
-                className={`rounded border p-1 text-left ${selected === s.id ? 'border-[var(--c-accent)]' : 'border-[var(--c-border)]'}`}
-              >
-                {s.thumbnailDataUrl ? (
-                  <img
-                    src={s.thumbnailDataUrl}
-                    alt=""
-                    className="h-24 w-full bg-black object-contain"
-                  />
-                ) : (
-                  <div className="flex h-24 w-full items-center justify-center bg-black text-xs text-white/60">
-                    미리보기 없음
-                  </div>
-                )}
-                <span className="mt-1 block truncate text-xs">
-                  {s.kind === 'screen' ? '화면' : '창'} · {s.name}
-                </span>
-              </button>
-            ))}
+            {sources
+              .filter(
+                (s) =>
+                  options.mode === 'source' ||
+                  s.kind ===
+                    (options.mode === 'unit' || options.mode === 'scroll' ? 'window' : 'screen'),
+              )
+              .map((s) => (
+                <button
+                  key={s.id}
+                  type="button"
+                  role="option"
+                  aria-selected={selected === s.id}
+                  aria-label={s.name}
+                  onClick={() => setSelected(s.id)}
+                  className={`rounded border p-1 text-left ${selected === s.id ? 'border-[var(--c-accent)]' : 'border-[var(--c-border)]'}`}
+                >
+                  {s.thumbnailDataUrl ? (
+                    <img
+                      src={s.thumbnailDataUrl}
+                      alt=""
+                      className="h-24 w-full bg-black object-contain"
+                    />
+                  ) : (
+                    <div className="flex h-24 w-full items-center justify-center bg-black text-xs text-white/60">
+                      미리보기 없음
+                    </div>
+                  )}
+                  <span className="mt-1 block truncate text-xs">
+                    {s.kind === 'screen' ? '화면' : '창'} · {s.name}
+                  </span>
+                </button>
+              ))}
           </div>
         )}
         <div className="mt-3 flex flex-wrap items-center gap-3 text-xs">

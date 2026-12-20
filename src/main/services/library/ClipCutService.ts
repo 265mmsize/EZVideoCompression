@@ -308,7 +308,7 @@ export class ClipCutService {
         notes.push(`구간 ${String(ranges.length)}개를 하나로 합쳤습니다.`);
       }
       const finalPath = resolveFinalPath(dir, baseName, ext, item.path);
-      finalizeFile(temp, finalPath);
+      await finalizeFile(temp, finalPath);
       const sizeBytes = fs.statSync(finalPath).size;
       let libraryItemId: string | null = null;
       try {
@@ -357,7 +357,7 @@ export class ClipCutService {
         );
       }
       const finalPath = resolveFinalPath(dir, baseName, 'mp3', item.path);
-      finalizeFile(temp, finalPath);
+      await finalizeFile(temp, finalPath);
       const sizeBytes = fs.statSync(finalPath).size;
       let libraryItemId: string | null = null;
       try {
@@ -394,7 +394,7 @@ export class ClipCutService {
       if (!v || !v.width || !v.height)
         throw new AppError('VALIDATION_FAILED', '저장된 프레임을 읽을 수 없습니다');
       const finalPath = resolveFinalPath(dir, baseName, 'png', item.path);
-      finalizeFile(temp, finalPath);
+      await finalizeFile(temp, finalPath);
       return {
         outputPath: finalPath,
         width: v.width,
@@ -473,7 +473,7 @@ export class ClipCutService {
         throw new AppError('VALIDATION_FAILED', '사본의 해상도가 원본과 다릅니다');
       }
       const finalPath = resolveFinalPath(dir, baseName, ext.slice(1) || 'bin', item.path);
-      finalizeFile(temp, finalPath);
+      await finalizeFile(temp, finalPath);
       const sizeBytes = fs.statSync(finalPath).size;
       let libraryItemId: string | null = null;
       try {

@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { NextPlayerControl } from './NextPlayerControl';
 import type { MediaRef, MediaSource, PreviewAsset } from '../../shared/types/domain';
 import { useAppStore } from '../hooks/useAppStore';
 import { formatBytes, formatDuration } from '../format';
@@ -17,11 +18,13 @@ export function MediaPlayer({
   media,
   itemId,
   onStep,
+  presentation = 'preview',
 }: {
   media: MediaRef;
   itemId: string | null;
   /** 목록에서 이전·다음 항목으로 이동 */
   onStep?: (dir: 1 | -1) => void;
+  presentation?: 'preview' | 'player';
 }): ReactNode {
   return (
     <MediaPlayerInner
@@ -29,6 +32,7 @@ export function MediaPlayer({
       media={media}
       itemId={itemId}
       onStep={onStep}
+      presentation={presentation}
     />
   );
 }
@@ -37,12 +41,16 @@ function MediaPlayerInner({
   media,
   itemId,
   onStep,
+  presentation,
 }: {
   media: MediaRef;
   itemId: string | null;
   onStep?: (dir: 1 | -1) => void;
+  presentation: 'preview' | 'player';
 }): ReactNode {
   const [source, setSource] = useState<MediaSource | null>(null);
+  const [sourceResolved, setSourceResolved] = useState(false);
+  const [sourceRetry, setSourceRetry] = useState(0);
   const [playbackFailed, setPlaybackFailed] = useState(false);
   const [proxies, setProxies] = useState<PreviewAsset[]>([]);
   const [removedProxy, setRemovedProxy] = useState(false);
@@ -54,7 +62,10 @@ function MediaPlayerInner({
   useEffect(() => {
     let alive = true;
     void libraryApi.source(JSON.parse(refKey) as MediaRef).then((s) => {
-      if (alive && s) setSource(s);
+      if (alive) {
+        setSource(s ?? null);
+        setSourceResolved(true);
+      }
     });
     if (itemId) {
       void libraryApi.previews(`item:${itemId}`).then((list) => {
@@ -64,9 +75,27 @@ function MediaPlayerInner({
     return () => {
       alive = false;
     };
-  }, [refKey, itemId]);
+  }, [refKey, itemId, sourceRetry]);
 
-  if (!source) return <div className="p-4 text-sm text-[var(--c-muted)]">미디어를 여는 중…</div>;
+  if (!source)
+    return sourceResolved ? (
+      <div className="space-y-3">
+        <p role="alert" className="text-sm text-[var(--c-danger)]">
+          미디어를 열지 못했습니다. 파일 위치와 접근 권한을 확인하세요.
+        </p>
+        <Button
+          onClick={() => {
+            setSourceResolved(false);
+            setSourceRetry((value) => value + 1);
+          }}
+        >
+          미디어 다시 열기
+        </Button>
+        {presentation === 'player' && itemId && <NextPlayerControl itemId={itemId} />}
+      </div>
+    ) : (
+      <div className="p-4 text-sm text-[var(--c-muted)]">미디어를 여는 중…</div>
+    );
 
   // 생성이 끝난 변환본은 진행 이벤트에서 파생한다 (목록을 다시 읽지 않아도 된다)
   const createdProxy = progress?.status === 'done' ? progress.asset : null;
@@ -76,6 +105,24 @@ function MediaPlayerInner({
 
   return (
     <div className="space-y-2">
+      {source.mediaKind === 'video' &&
+        itemId &&
+        (presentation === 'player' ? (
+          <details className="quiet-details" open={!useDirect}>
+            <summary>고급 재생 · 전용 창에서 열기</summary>
+            <NextPlayerControl
+              itemId={itemId}
+              onOpen={() => document.querySelectorAll('video').forEach((video) => video.pause())}
+            />
+          </details>
+        ) : (
+          <NextPlayerControl
+            itemId={itemId}
+            onOpen={() => {
+              document.querySelectorAll('video').forEach((video) => video.pause());
+            }}
+          />
+        ))}
       {source.mediaKind === 'image' ? (
         <ZoomableImage
           src={source.url}
@@ -120,7 +167,12 @@ function MediaPlayerInner({
         />
       ) : proxy ? (
         <div className="space-y-1">
-          <VideoWithTools src={proxy.url} srcWidth={source.width} srcHeight={source.height} />
+          <VideoWithTools
+            src={proxy.url}
+            srcWidth={source.width}
+            srcHeight={source.height}
+            resumeKey={itemId}
+          />
           <p className="rounded bg-[var(--c-surface-2)] px-2 py-1 text-xs text-[var(--c-warn)]">
             미리보기용 변환본을 재생 중입니다 ({formatBytes(proxy.sizeBytes)}). 압축 결과가
             아닙니다.

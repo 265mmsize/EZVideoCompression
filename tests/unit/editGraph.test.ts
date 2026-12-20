@@ -110,8 +110,8 @@ describe('길이와 위치', () => {
   });
 
   it('필터 인자 이스케이프: 역슬래시는 슬래시로, 콜론·쉼표·따옴표는 역슬래시로', () => {
-    expect(escapeFilterArg('C:\\Users\\me\\a,b.txt')).toBe('C\\:/Users/me/a\\,b.txt');
-    expect(escapeFilterArg("/tmp/it's")).toBe("/tmp/it\\'s");
+    expect(escapeFilterArg('C:\\Users\\me\\a,b.txt')).toBe(String.raw`C\\:/Users/me/a\,b.txt`);
+    expect(escapeFilterArg("/tmp/it's")).toBe(String.raw`/tmp/it\\\'s`);
   });
 });
 

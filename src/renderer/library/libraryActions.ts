@@ -1,7 +1,8 @@
+import type { CaptureOptions, CaptureCommand } from '../../shared/capture';
 /**
  * 라이브러리 화면의 IPC 호출 래퍼. 실패는 상단 알림으로 보여주고 undefined 를 돌려준다.
  */
-import { call } from '../api';
+import { call, RendererError } from '../api';
 import { errorText, notify, refreshJobs } from '../stores/appStore';
 import type {
   CutMode,
@@ -17,10 +18,20 @@ import type {
   MediaSource,
 } from '../../shared/types/domain';
 
-async function run<T>(label: string, fn: () => Promise<T>): Promise<T | undefined> {
+async function run<T>(
+  label: string,
+  fn: () => Promise<T>,
+  quietCancelled = false,
+): Promise<T | undefined> {
   try {
     return await fn();
   } catch (err) {
+    if (
+      quietCancelled &&
+      err instanceof RendererError &&
+      ['CANCELLED', 'AUTH_REQUIRED'].includes(err.code)
+    )
+      return undefined;
     notify('error', `${label} 실패: ${errorText(err)}`);
     return undefined;
   }
@@ -148,7 +159,7 @@ export const libraryApi = {
     }
   },
   imageExport: (req: ImageExportRequest) => run('이미지 저장', () => call('image:export', req)),
-  imagePickSavePath: (defaultName: string, format: 'jpeg' | 'png' | 'webp') =>
+  imagePickSavePath: (defaultName: string, format: 'jpeg' | 'png' | 'webp' | 'bmp' | 'gif') =>
     run('저장 위치 선택', () => call('image:pickSavePath', { defaultName, format })),
   // ----- 영상 편집기 -----
   editProjects: () => run('프로젝트 목록', () => call('edit:projects.list')),
@@ -197,14 +208,20 @@ export const libraryApi = {
     mode: EditRenderMode,
     target: ImageExportTarget | null,
     range: { startSec: number; endSec: number } | null = null,
-  ) => run('렌더 시작', () => call('edit:render', { projectId, mode, target, range })),
+    expectedRevision?: string,
+  ) =>
+    run('렌더 시작', () =>
+      call('edit:render', { projectId, mode, target, range, expectedRevision }),
+    ),
   editRenderCancel: (renderId: string) =>
     run('렌더 취소', () => call('edit:render.cancel', { renderId })),
   editPickExportPath: (defaultName: string, ext: 'mp4' | 'mkv') =>
     run('내보내기 위치', () => call('edit:pickExportPath', { defaultName, ext })),
+  captureWorkspace: (command: CaptureCommand) =>
+    run('캡처 작업', () => call('capture:workspace', command), true),
   captureSources: () => run('캡처 대상 목록', () => call('capture:sources')),
-  captureTake: (sourceId: string, delaySec: number, hideApp: boolean) =>
-    run('화면 캡처', () => call('capture:take', { sourceId, delaySec, hideApp })),
+  captureTake: (sourceId: string, delaySec: number, hideApp: boolean, options?: CaptureOptions) =>
+    run('화면 캡처', () => call('capture:take', { sourceId, delaySec, hideApp, options }), true),
 };
 
 export type ItemPatch = Partial<Pick<LibraryItem, 'rating' | 'label' | 'note'>>;

@@ -63,6 +63,7 @@ test('클립을 추가해 분할하고 전환·텍스트를 넣어 내보내면 
 
   // 첫 클립: 전환 페이드, 텍스트 추가
   await timeline.getByRole('listitem').first().click();
+  await page.getByRole('button', { name: '클립·효과 패널 열기', exact: true }).click();
   await page.getByRole('combobox', { name: '전환 종류' }).selectOption('fade');
   await page.getByRole('slider', { name: '전환 길이 (초)' }).fill('0.4');
   await page.getByRole('button', { name: '텍스트 추가' }).click();

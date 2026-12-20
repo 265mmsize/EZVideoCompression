@@ -119,17 +119,16 @@ export function ErrorBlock({
 
 export function Button(
   props: React.ButtonHTMLAttributes<HTMLButtonElement> & {
-    variant?: 'primary' | 'ghost' | 'danger';
+    variant?: 'primary' | 'secondary' | 'ghost' | 'danger';
   },
 ): ReactNode {
   const { variant = 'ghost', className = '', ...rest } = props;
-  const base = 'rounded-md px-3 py-1.5 text-sm font-medium border transition-colors';
+  const base = 'ui-button';
   const styles = {
-    primary: 'bg-[var(--c-accent)] text-[var(--c-accent-text)] border-transparent hover:opacity-90',
-    ghost:
-      'bg-[var(--c-surface)] text-[var(--c-text)] border-[var(--c-border)] hover:bg-[var(--c-surface-2)]',
-    danger:
-      'bg-[var(--c-surface)] text-[var(--c-danger)] border-[var(--c-danger)] hover:bg-[var(--c-surface-2)]',
+    primary: 'ui-button-primary',
+    secondary: 'ui-button-secondary',
+    ghost: 'ui-button-ghost',
+    danger: 'ui-button-danger',
   }[variant];
   return <button type="button" className={`${base} ${styles} ${className}`} {...rest} />;
 }

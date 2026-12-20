@@ -48,7 +48,7 @@ test.afterAll(async () => {
 });
 
 test('창이 열리고 한국어 UI 와 FFmpeg 상태가 보인다', async () => {
-  await expect(page.getByRole('heading', { name: 'VideoSlim Desktop' })).toBeVisible({
+  await expect(page.getByRole('complementary', { name: '앱 탐색' })).toContainText('VideoSlim', {
     timeout: 30_000,
   });
   await expect(page.getByRole('button', { name: '작업 목록' })).toBeVisible();
@@ -72,6 +72,12 @@ test('파일을 추가하면 분석을 거쳐 준비됨 상태가 되고, 시작
   const row = page.getByRole('row').filter({ hasText: 'e2e 한글 입력.mp4' });
   await expect(row).toBeVisible({ timeout: 30_000 });
   await expect(row.getByText('준비됨')).toBeVisible({ timeout: 60_000 });
+  if (process.env['VIDEOSLIM_CAPTURE_DESIGN']) {
+    fs.mkdirSync(path.resolve('scratchpad/design-review'), { recursive: true });
+    await page.screenshot({
+      path: path.resolve('scratchpad/design-review/compression-populated.png'),
+    });
+  }
 
   await row.getByRole('button', { name: /시작$/ }).click();
   // 완료 또는 크기 증가(no_savings) 중 하나로 끝나야 한다. 실패는 허용하지 않는다.

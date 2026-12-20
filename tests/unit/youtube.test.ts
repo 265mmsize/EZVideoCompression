@@ -2,15 +2,57 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { embedUrl, parseStart, parseYouTubeUrl } from '../../src/renderer/youtube/youtubeUrl';
-import { currentTimeFromMessage, playerCommand } from '../../src/renderer/youtube/playerMessages';
+import {
+  embedUrl,
+  parseStart,
+  parseYouTubeUrl,
+  watchUrl,
+} from '../../src/renderer/youtube/youtubeUrl';
+import {
+  currentTimeFromMessage,
+  playerCommand,
+  parsePlayerEvent,
+  youTubeErrorMessage,
+} from '../../src/renderer/youtube/playerMessages';
 import {
   EMBED_REFERER,
   isYouTubeHost,
   isYouTubeRequestAllowed,
+  isYouTubeEmbedRequest,
 } from '../../src/main/services/youtube/youtubePolicy';
 
 const ID = 'dQw4w9WgXcQ';
+
+it('rejects credential/port/path tricks and clamps unsafe seek inputs', () => {
+  for (const url of [
+    `https://user:pass@youtube.com/watch?v=${ID}`,
+    `https://youtube.com:8443/watch?v=${ID}`,
+    `https://youtu.be/${ID}/extra`,
+    `https://youtube.com/embed/${ID}/extra`,
+  ])
+    expect(parseYouTubeUrl(url)).toBeNull();
+  expect(parseStart('99999999')).toBe(604800);
+  expect(parseStart('999999999999999999999')).toBe(0);
+  expect(() => watchUrl({ videoId: '../bad', startSec: 0 })).toThrow();
+  expect(() => embedUrl({ videoId: ID, startSec: Infinity })).toThrow();
+  expect(watchUrl({ videoId: ID, startSec: 30 })).toBe(
+    `https://www.youtube.com/watch?v=${ID}&t=30s`,
+  );
+});
+
+it('parses only valid player events and identifies actionable player failures', () => {
+  expect(parsePlayerEvent({ event: 'onReady' })).toEqual({ type: 'ready' });
+  expect(parsePlayerEvent({ event: 'onError', info: 153 })).toEqual({ type: 'error', code: 153 });
+  expect(youTubeErrorMessage(153)).toContain('153');
+  expect(youTubeErrorMessage(150)).toContain('브라우저');
+  expect(parsePlayerEvent({ event: 'onStateChange', info: 99 })).toBeNull();
+  expect(
+    currentTimeFromMessage({ event: 'infoDelivery', info: { currentTime: Infinity } }),
+  ).toBeNull();
+  expect(parsePlayerEvent('x'.repeat(65537))).toBeNull();
+  expect(isYouTubeEmbedRequest(`https://www.youtube-nocookie.com/embed/${ID}`)).toBe(true);
+  expect(isYouTubeEmbedRequest('https://r1.googlevideo.com/videoplayback')).toBe(false);
+});
 
 describe('유튜브 주소 해석', () => {
   it.each([

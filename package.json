@@ -1,7 +1,7 @@
 {
   "name": "videoslim-desktop",
   "productName": "VideoSlim Desktop",
-  "version": "1.20.0",
+  "version": "1.41.0",
   "description": "로컬 영상 압축 데스크톱 앱 (FFmpeg 기반, 오프라인 처리)",
   "private": true,
   "main": "out/main/index.js",
@@ -11,6 +11,9 @@
   "scripts": {
     "dev": "electron-vite dev",
     "build": "electron-vite build",
+    "build:player": "powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/build-nextplayer.ps1",
+    "build:native": "powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/build-native.ps1 -Fetch",
+    "test:native": "powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/test-native.ps1",
     "start": "electron-vite preview",
     "typecheck": "tsc -p tsconfig.node.json --noEmit && tsc -p tsconfig.web.json --noEmit",
     "lint": "eslint .",
@@ -22,7 +25,7 @@
     "test:integration": "vitest run tests/integration",
     "test:e2e": "npm run build && xvfb-run -a playwright test -c playwright.config.ts",
     "pack:dir": "npm run build && electron-builder --dir",
-    "pack:win": "npm run fetch:ffmpeg && npm run build && electron-builder --win --x64",
+    "pack:win": "npm run fetch:ffmpeg && npm run build:player && npm run build && electron-builder --win --x64",
     "pack:linux-dir": "npm run build && electron-builder --linux dir",
     "fetch:ffmpeg": "node scripts/fetch-ffmpeg-win.mjs",
     "verify:win": "node scripts/verify-win-package.mjs"
@@ -65,6 +68,8 @@
     },
     "files": [
       "out/**/*",
+      "!out/native/**/*",
+      "!out/nextplayer/**/*",
       "package.json"
     ],
     "asar": true,
@@ -87,6 +92,17 @@
       }
     ],
     "win": {
+      "extraResources": [
+        {
+          "from": "out/nextplayer",
+          "to": "nextplayer",
+          "filter": [
+            "**/*",
+            "!tools/ffmpeg/**",
+            "!**/*.pdb"
+          ]
+        }
+      ],
       "target": [
         {
           "target": "nsis",
@@ -125,5 +141,8 @@
       "category": "public.app-category.video",
       "identity": null
     }
+  },
+  "overrides": {
+    "minimatch": "11.0.1"
   }
 }

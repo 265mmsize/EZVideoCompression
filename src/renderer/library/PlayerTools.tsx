@@ -1,3 +1,4 @@
+import { SoundEffectsSettings } from '../features/audio/SoundEffectsSettings';
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { formatDuration } from '../format';
 import { Button } from '../components/ui';
@@ -43,6 +44,12 @@ import {
 import { graphFor } from './audioGraph';
 import { screenToImagePixel } from './colorMath';
 import { loupeBackground, regionFromDrag } from '../viewer/viewerMath';
+import { call } from '../api';
+import { OnlineSubtitleDialog } from '../features/subtitles/OnlineSubtitleDialog';
+import type { OnlineSubtitleDocument } from '../../shared/onlineSubtitles';
+import { useDualSubtitles } from '../features/subtitles/useDualSubtitles';
+import { DualSubtitleControls } from '../features/subtitles/DualSubtitleControls';
+import { DualSubtitleLayer } from '../features/subtitles/DualSubtitleLayer';
 
 type Rotation = 0 | 90 | 180 | 270;
 export interface CutSpan {
@@ -105,6 +112,7 @@ function writeJson(key: string, value: unknown): void {
 }
 
 interface Track {
+  id?: string;
   fileName: string;
   format: string;
   language: string | null;
@@ -163,6 +171,8 @@ export function VideoWithTools({
   const [subOffset, setSubOffset] = useState(0);
   const [tracks, setTracks] = useState<Track[]>([]);
   const [trackIdx, setTrackIdx] = useState(0);
+  const [onlineSelection, setOnlineSelection] = useState<string | null>(null);
+  const [subtitleItem, setSubtitleItem] = useState<string | null>(null);
   const [bookmarks, setBookmarks] = useState<number[]>(() => readBookmarks(resumeKey ?? null));
   const drag = useRef<{ x: number; y: number } | null>(null);
   const lastSaved = useRef(0);
@@ -173,18 +183,46 @@ export function VideoWithTools({
 
   const span = normalizeLoop(a, b, duration);
   const range: LoopRange | null = loopOn ? span : null;
+  const selectedTrackIdx = onlineSelection
+    ? tracks.findIndex((track) => track.id === onlineSelection)
+    : trackIdx;
   const cues = useMemo(() => {
-    const t = tracks[trackIdx];
+    const t = tracks[selectedTrackIdx];
     return t ? parseSubtitles(t.text, asFormat(t.format)) : [];
-  }, [tracks, trackIdx]);
+  }, [tracks, selectedTrackIdx]);
   const cue = tracks.length > 0 ? cueAt(cues, now - subOffset) : null;
+  const nextCues = useMemo(() => {
+    const index = cue ? cues.indexOf(cue) : -1;
+    return index < 0 ? [] : cues.slice(index + 1, index + 4).map((value) => value.text);
+  }, [cue, cues]);
+  const dual = useDualSubtitles({
+    itemId: resumeKey ?? null,
+    currentCue: cue?.text ?? '',
+    nextCues,
+    originalLanguage: tracks[selectedTrackIdx]?.language ?? undefined,
+  });
 
   // 같은 항목의 자막 목록과 키프레임 목록을 읽는다 (화면 표시와 키프레임 이동용)
   useEffect(() => {
     if (!resumeKey) return;
     let alive = true;
-    void libraryApi.subtitles(resumeKey).then((list) => {
-      if (alive) setTracks(list);
+    queueMicrotask(() => {
+      if (alive) {
+        setTracks([]);
+        setTrackIdx(0);
+        setOnlineSelection(null);
+        setSubOffset(0);
+      }
+    });
+    void Promise.all([
+      libraryApi.subtitles(resumeKey),
+      call('subtitles:online.saved', { itemId: resumeKey }).catch(() => []),
+    ]).then(([list, saved]) => {
+      if (alive)
+        setTracks((old) => {
+          const ids = new Set(saved.map((track) => track.id));
+          return [...list, ...saved, ...old.filter((track) => track.id && !ids.has(track.id))];
+        });
     });
     void libraryApi.keyframes(resumeKey).then((list) => {
       if (alive) setKeyframes(list);
@@ -334,7 +372,10 @@ export function VideoWithTools({
         setSubOffset(0);
         return;
       case 'subSwitch':
-        if (tracks.length > 0) setTrackIdx((i) => (i + action.dir + tracks.length) % tracks.length);
+        if (tracks.length > 0) {
+          setTrackIdx((selectedTrackIdx + action.dir + tracks.length) % tracks.length);
+          setOnlineSelection(null);
+        }
         return;
       case 'bookmark':
         if (el) {
@@ -387,7 +428,7 @@ export function VideoWithTools({
     srcWidth && srcHeight ? (rotated ? srcHeight / srcWidth : srcWidth / srcHeight) : 16 / 9;
   const boxStyle: CSSProperties = {
     aspectRatio: String(dispAspect),
-    maxHeight: '60vh',
+    maxHeight: 'var(--player-video-max-height, 60vh)',
     width: '100%',
     containerType: 'size',
   };
@@ -521,7 +562,7 @@ export function VideoWithTools({
             }}
           />
         )}
-        {cue && (
+        {cue && !dual.layout.enabled && (
           <div className="pointer-events-none absolute inset-x-0 bottom-14 flex justify-center px-4">
             <span
               data-testid="subtitle-text"
@@ -530,6 +571,26 @@ export function VideoWithTools({
               {cue.text}
             </span>
           </div>
+        )}
+        {cue && dual.layout.enabled && dual.showOriginal && (
+          <DualSubtitleLayer
+            text={cue.text}
+            x={dual.layout.primaryX}
+            y={dual.layout.primaryY}
+            fontSize={dual.layout.fontSize}
+            adjust={dual.layout.adjust}
+            kind="primary"
+          />
+        )}
+        {dual.layout.enabled && dual.translated && (
+          <DualSubtitleLayer
+            text={dual.translated}
+            x={dual.layout.secondaryX}
+            y={dual.layout.secondaryY}
+            fontSize={dual.layout.fontSize}
+            adjust={dual.layout.adjust}
+            kind="secondary"
+          />
         )}
       </div>
 
@@ -605,17 +666,39 @@ export function VideoWithTools({
         )}
       </div>
 
+      {resumeKey && (
+        <div className="flex flex-wrap items-center gap-1 text-xs">
+          <Button onClick={() => setSubtitleItem(resumeKey)}>온라인 자막 찾기</Button>
+          <span className="text-[var(--c-muted)]">제목·언어로 검색 후 선택한 자막 적용</span>
+        </div>
+      )}
+      {subtitleItem && subtitleItem === resumeKey && (
+        <OnlineSubtitleDialog
+          key={subtitleItem}
+          itemId={subtitleItem}
+          target="browser"
+          onClose={() => setSubtitleItem(null)}
+          onApplied={(document: OnlineSubtitleDocument) => {
+            setTracks((old) => [...old.filter((track) => track.id !== document.id), document]);
+            setOnlineSelection(document.id);
+            setSubOffset(0);
+          }}
+        />
+      )}
       {tracks.length > 0 && (
         <div className="flex flex-wrap items-center gap-1 text-xs">
           <span className="text-[var(--c-muted)]">자막</span>
           <select
             aria-label="자막 선택"
             className="rounded border border-[var(--c-border)] bg-[var(--c-surface)] p-0.5"
-            value={String(trackIdx)}
-            onChange={(e) => setTrackIdx(Number(e.target.value))}
+            value={String(selectedTrackIdx)}
+            onChange={(e) => {
+              setTrackIdx(Number(e.target.value));
+              setOnlineSelection(null);
+            }}
           >
             {tracks.map((t, i) => (
-              <option key={t.fileName} value={String(i)}>
+              <option key={t.id ?? t.fileName} value={String(i)}>
                 {t.fileName}
               </option>
             ))}
@@ -628,6 +711,20 @@ export function VideoWithTools({
           <Button onClick={() => runAction({ type: 'subSync', deltaSec: 0.5 })}>싱크 +0.5</Button>
           <Button onClick={() => setSubOffset(0)}>싱크 초기화</Button>
         </div>
+      )}
+      <details className="rounded border border-[var(--c-border)] p-2 text-xs">
+        <summary className="cursor-pointer">Hongs Spatial 음향 효과</summary>
+        <SoundEffectsSettings />
+      </details>
+      {resumeKey && (
+        <DualSubtitleControls
+          layout={dual.layout}
+          status={dual.status}
+          settingsChanged={dual.settingsChanged}
+          error={dual.error || dual.serviceError}
+          pending={dual.pending}
+          hasTrack={tracks.length > 0}
+        />
       )}
 
       {resumeKey && (
@@ -720,114 +817,121 @@ export function VideoWithTools({
           </span>
         </div>
       )}
-      <section
-        aria-label="음향과 화면 효과"
-        className="space-y-2 rounded border border-[var(--c-border)] p-2 text-xs"
-      >
-        <div className="flex flex-wrap items-center gap-2">
-          <span className="font-medium">이퀄라이저</span>
-          <select
-            aria-label="이퀄라이저 프리셋"
-            className="rounded border border-[var(--c-border)] bg-[var(--c-surface)] p-0.5"
-            value={eqPresetName}
-            onChange={(e) => {
-              const p = EQ_PRESETS[e.target.value];
-              if (p) setEqGains([...p]);
-            }}
-          >
-            {Object.keys(EQ_PRESETS).map((name) => (
-              <option key={name} value={name}>
-                {name}
-              </option>
-            ))}
-            {eqPresetName === 'custom' && <option value="custom">직접 조절</option>}
-          </select>
-          <Button onClick={() => setEqGains([...(EQ_PRESETS['평탄'] ?? [])])}>
-            이퀄라이저 초기화
-          </Button>
-          <span
-            data-testid="audio-meter"
-            data-level={meter.toFixed(3)}
-            className="flex items-center gap-1 text-[var(--c-muted)]"
-          >
-            음량
-            <span className="inline-block h-2 w-24 overflow-hidden rounded bg-[var(--c-surface-2)]">
-              <span
-                className="block h-full bg-emerald-500"
-                style={{ width: `${String(Math.min(100, Math.round(meter * 300)))}%` }}
-              />
-            </span>
-          </span>
-        </div>
-        <div className="flex flex-wrap items-end gap-3">
-          {EQ_FREQS.map((f, i) => {
-            const g = eqGains[i] ?? 0;
-            return (
-              <label key={f} className="flex flex-col items-center gap-1">
-                <span className="tabular-nums">
-                  {g > 0 ? '+' : ''}
-                  {g.toFixed(1)}
-                </span>
-                <input
-                  type="range"
-                  aria-label={`${String(f)} Hz`}
-                  min={-12}
-                  max={12}
-                  step={0.5}
-                  value={g}
-                  onChange={(e) => setBand(i, Number(e.target.value))}
-                  className="h-24 w-5"
-                  style={{ writingMode: 'vertical-lr', direction: 'rtl' }}
+      <details className="quiet-details">
+        <summary>음향과 화면 효과</summary>
+        <section
+          aria-label="음향과 화면 효과"
+          className="space-y-2 rounded border border-[var(--c-border)] p-2 text-xs"
+        >
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="font-medium">이퀄라이저</span>
+            <select
+              aria-label="이퀄라이저 프리셋"
+              className="rounded border border-[var(--c-border)] bg-[var(--c-surface)] p-0.5"
+              value={eqPresetName}
+              onChange={(e) => {
+                const p = EQ_PRESETS[e.target.value];
+                if (p) setEqGains([...p]);
+              }}
+            >
+              {Object.keys(EQ_PRESETS).map((name) => (
+                <option key={name} value={name}>
+                  {name}
+                </option>
+              ))}
+              {eqPresetName === 'custom' && <option value="custom">직접 조절</option>}
+            </select>
+            <Button onClick={() => setEqGains([...(EQ_PRESETS['평탄'] ?? [])])}>
+              이퀄라이저 초기화
+            </Button>
+            <span
+              data-testid="audio-meter"
+              data-level={meter.toFixed(3)}
+              className="flex items-center gap-1 text-[var(--c-muted)]"
+            >
+              음량
+              <span className="inline-block h-2 w-24 overflow-hidden rounded bg-[var(--c-surface-2)]">
+                <span
+                  className="block h-full bg-emerald-500"
+                  style={{ width: `${String(Math.min(100, Math.round(meter * 300)))}%` }}
                 />
-                <span className="text-[var(--c-muted)]">
-                  {f >= 1000 ? `${String(f / 1000)}k` : String(f)}
-                </span>
-              </label>
-            );
-          })}
-        </div>
-        <div className="flex flex-wrap items-center gap-2">
-          <span className="font-medium">화면 효과</span>
-          <select
-            aria-label="화면 효과"
-            className="rounded border border-[var(--c-border)] bg-[var(--c-surface)] p-0.5"
-            value={fx.preset}
-            onChange={(e) => setFx((s) => ({ ...s, preset: e.target.value as FxName }))}
-          >
-            {FX_NAMES.map((n) => (
-              <option key={n} value={n}>
-                {FX_LABELS[n]}
-              </option>
-            ))}
-          </select>
-          <label className="flex items-center gap-1">
-            <input
-              type="checkbox"
-              checked={fx.vignette}
-              onChange={(e) => setFx((s) => ({ ...s, vignette: e.target.checked }))}
-            />
-            가장자리 어둡게
-          </label>
-          <label className="flex items-center gap-1">
-            <input
-              type="checkbox"
-              checked={fx.scanlines}
-              onChange={(e) => setFx((s) => ({ ...s, scanlines: e.target.checked }))}
-            />
-            스캔라인
-          </label>
-        </div>
-        <span className="block text-[var(--c-muted)]">
-          설정은 이 PC에 저장됩니다. 소리 처리와 화면 효과는 재생 화면에만 적용되며 원본 파일은
-          바뀌지 않습니다.
-        </span>
-      </section>
-      <p className="text-xs text-[var(--c-muted)]">
-        키보드(영상 클릭 후): Space 재생, ←/→ 3초, Shift 10초, Alt 1분, Ctrl+←/→ 한 프레임, Z·X·C
-        배속, [ ] A/B, \ 구간 해제, L 반복, R·E 회전, Q 반대 회전, H·V 반전, ↑↓ 볼륨, M 음소거, + -
-        확대, , . 자막 싱크, / 싱크 초기화, J 자막 바꾸기, B 책갈피, Shift+PgUp/PgDn 책갈피 이동,
-        PgUp/PgDn 이전·다음, Ctrl+P 스크린샷, Ctrl+Shift+←/→ 키프레임 이동, Ctrl+T 창 항상 위.
-      </p>
+              </span>
+            </span>
+          </div>
+          <div className="flex flex-wrap items-end gap-3">
+            {EQ_FREQS.map((f, i) => {
+              const g = eqGains[i] ?? 0;
+              return (
+                <label key={f} className="flex flex-col items-center gap-1">
+                  <span className="tabular-nums">
+                    {g > 0 ? '+' : ''}
+                    {g.toFixed(1)}
+                  </span>
+                  <input
+                    type="range"
+                    aria-label={`${String(f)} Hz`}
+                    min={-12}
+                    max={12}
+                    step={0.5}
+                    value={g}
+                    onChange={(e) => setBand(i, Number(e.target.value))}
+                    className="h-24 w-5"
+                    style={{ writingMode: 'vertical-lr', direction: 'rtl' }}
+                  />
+                  <span className="text-[var(--c-muted)]">
+                    {f >= 1000 ? `${String(f / 1000)}k` : String(f)}
+                  </span>
+                </label>
+              );
+            })}
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="font-medium">화면 효과</span>
+            <select
+              aria-label="화면 효과"
+              className="rounded border border-[var(--c-border)] bg-[var(--c-surface)] p-0.5"
+              value={fx.preset}
+              onChange={(e) => setFx((s) => ({ ...s, preset: e.target.value as FxName }))}
+            >
+              {FX_NAMES.map((n) => (
+                <option key={n} value={n}>
+                  {FX_LABELS[n]}
+                </option>
+              ))}
+            </select>
+            <label className="flex items-center gap-1">
+              <input
+                type="checkbox"
+                checked={fx.vignette}
+                onChange={(e) => setFx((s) => ({ ...s, vignette: e.target.checked }))}
+              />
+              가장자리 어둡게
+            </label>
+            <label className="flex items-center gap-1">
+              <input
+                type="checkbox"
+                checked={fx.scanlines}
+                onChange={(e) => setFx((s) => ({ ...s, scanlines: e.target.checked }))}
+              />
+              스캔라인
+            </label>
+          </div>
+          <span className="block text-[var(--c-muted)]">
+            설정은 이 PC에 저장됩니다. 소리 처리와 화면 효과는 재생 화면에만 적용되며 원본 파일은
+            바뀌지 않습니다.
+          </span>
+        </section>
+      </details>
+      <details className="text-xs text-[var(--c-muted)]">
+        <summary className="cursor-pointer py-1">키보드 단축키</summary>
+        <p className="pt-2">
+          키보드(영상 클릭 후): Space 재생, ←/→ 3초, Shift 10초, Alt 1분, Ctrl+←/→ 한 프레임, Z·X·C
+          배속, [ ] A/B, \ 구간 해제, L 반복, R·E 회전, Q 반대 회전, H·V 반전, ↑↓ 볼륨, M 음소거, +
+          - 확대, , . 자막 싱크, / 싱크 초기화, J 자막 바꾸기, B 책갈피, Shift+PgUp/PgDn 책갈피
+          이동, PgUp/PgDn 이전·다음, Ctrl+P 스크린샷, Ctrl+Shift+←/→ 키프레임 이동, Ctrl+T 창 항상
+          위.
+        </p>
+      </details>
       {range && (
         <p className="text-xs text-[var(--c-muted)]">
           반복 구간 {formatDuration(range.startSec)} ~ {formatDuration(range.endSec)}

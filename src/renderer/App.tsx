@@ -1,148 +1,277 @@
-import { useEffect, useState, type ReactNode } from 'react';
+import { NativeDspRuntime } from './features/audio/NativeDspRuntime';
+import { Suspense, useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { useAppStore } from './hooks/useAppStore';
-import { ComparePage } from './pages/ComparePage';
-import { HistoryPage } from './pages/HistoryPage';
-import { JobsPage } from './pages/JobsPage';
-import { SettingsPage } from './pages/SettingsPage';
-import { LibraryPage } from './library/LibraryPage';
-import { ImageEditorPage } from './pages/ImageEditorPage';
-import { VideoEditorPage } from './pages/VideoEditorPage';
-import { ViewerPage, type ViewSeed } from './viewer/ViewerPage';
-import { YouTubePage } from './youtube/YouTubePage';
+import type { ViewSeed } from './viewer/ViewerPage';
 import { Button } from './components/ui';
+import { Icon } from './design-system/Icon';
+import { AppShell } from './app/AppShell';
+import { WorkspaceRouter } from './app/WorkspaceRouter';
+import { WorkspaceBoundary } from './app/WorkspaceBoundary';
+import { createPlaybackSession, type PlaybackSession } from './features/playback/playbackSession';
+import {
+  readWorkspacePreferences,
+  saveWorkspacePreferences,
+  type WorkspaceId,
+} from './app/workspaces';
+import { call, subscribe } from './api';
 import { recheckTools } from './actions';
 import { errorText, notify, initStore } from './stores/appStore';
+import { NativeDualSubtitleRuntime } from './features/subtitles/NativeDualSubtitleRuntime';
+import { SettingsNavigationContext } from './app/SettingsNavigation';
+import { BrowserSession } from './features/browser/browserSession';
+import { BrowserSessionContext } from './features/browser/BrowserSessionContext';
+import { NasWorkspaceSession } from './features/nas/nasWorkspaceSession';
 
-type Tab =
-  | 'library'
-  | 'viewer'
-  | 'youtube'
-  | 'jobs'
-  | 'compare'
-  | 'editor'
-  | 'video'
-  | 'history'
-  | 'settings';
-
-const TABS: { id: Tab; label: string }[] = [
-  { id: 'library', label: '라이브러리' },
-  { id: 'viewer', label: '킹뷰' },
-  { id: 'youtube', label: '유튜브' },
-  { id: 'jobs', label: '작업 목록' },
-  { id: 'compare', label: '비교' },
-  { id: 'editor', label: '이미지 편집' },
-  { id: 'video', label: '영상 편집' },
-  { id: 'history', label: '이력' },
-  { id: 'settings', label: '설정' },
-];
-
-export function App(): ReactNode {
-  const [tab, setTab] = useState<Tab>('jobs');
+export function App({
+  lockEnabled = false,
+  onLock,
+}: {
+  lockEnabled?: boolean;
+  onLock?: () => Promise<void>;
+}): ReactNode {
+  const [preferences, setPreferences] = useState(readWorkspacePreferences);
+  const [browserSession] = useState(() => new BrowserSession());
+  const [nasSession] = useState(() => new NasWorkspaceSession());
+  useEffect(
+    () =>
+      subscribe('nas:files.changed', (task) => {
+        if (['done', 'failed', 'cancelled'].includes(task.status))
+          nasSession.invalidate(task.connectionIds);
+      }),
+    [nasSession],
+  );
   const [compareJobId, setCompareJobId] = useState<string | null>(null);
-  const openCompare = (jobId: string): void => {
-    setCompareJobId(jobId);
-    setTab('compare');
-  };
-  const [editorPath, setEditorPath] = useState<string | null>(null);
-  const openEditor = (path: string): void => {
-    setEditorPath(path);
-    setTab('editor');
-  };
+  const [captureRequest, setCaptureRequest] = useState(0);
+  const [imagePath, setImagePath] = useState<string | null>(null);
   const [viewerSeed, setViewerSeed] = useState<ViewSeed | null>(null);
   const [viewerKey, setViewerKey] = useState(0);
-  const openViewer = (ids: string[], startId: string): void => {
-    setViewerSeed({ ids, startId });
-    setViewerKey((k) => k + 1);
-    setTab('viewer');
-  };
+  const [playbackSession, setPlaybackSession] = useState<PlaybackSession | null>(null);
+  const playbackRequest = useRef(0);
+  const [revision, setRevision] = useState(0);
+  const [navigating, setNavigating] = useState(false);
+  const [dismissedNotice, setDismissedNotice] = useState<number | null>(null);
+  const [startupError, setStartupError] = useState(false);
+  const [compact, setCompact] = useState(() => window.matchMedia('(max-width: 1120px)').matches);
+  const [expandedCompact, setExpandedCompact] = useState(false);
+  const beforeLeave = useRef<(() => Promise<boolean>) | null>(null);
+  const navigationPending = useRef(false);
+  const activeRef = useRef(preferences.active);
   const { ready, tools, settings, notice } = useAppStore();
-
-  useEffect(() => {
-    initStore().catch((err: unknown) => notify('error', `초기화 실패: ${errorText(err)}`));
+  const registerBeforeLeave = useCallback((guard: () => Promise<boolean>) => {
+    beforeLeave.current = guard;
+    return () => {
+      if (beforeLeave.current === guard) beforeLeave.current = null;
+    };
   }, []);
-
-  // 테마: 시스템 설정 또는 사용자 선택을 data-theme 속성으로 반영한다
+  const move = useCallback(
+    async (id: WorkspaceId, prepare?: () => void | Promise<void>): Promise<void> => {
+      if (navigationPending.current || (activeRef.current === id && !prepare)) return;
+      navigationPending.current = true;
+      setNavigating(true);
+      try {
+        if (beforeLeave.current && !(await beforeLeave.current())) return;
+        await prepare?.();
+        beforeLeave.current = null;
+        activeRef.current = id;
+        setPreferences((old) => ({ ...old, active: id }));
+      } catch (error) {
+        notify('error', `화면을 이동하지 못했습니다: ${errorText(error)}`);
+      } finally {
+        navigationPending.current = false;
+        setNavigating(false);
+      }
+    },
+    [],
+  );
+  useEffect(
+    () =>
+      subscribe('capture:completed', (path) => {
+        void move('editor', () => setImagePath(path));
+      }),
+    [move],
+  );
+  useEffect(
+    () =>
+      subscribe('capture:requested', () => {
+        void move('editor', () => setCaptureRequest((n) => n + 1));
+      }),
+    [move],
+  );
+  const navigate = useCallback(
+    (id: WorkspaceId): void => {
+      void move(id);
+    },
+    [move],
+  );
+  const initialize = useCallback((): void => {
+    void initStore().catch((error: unknown) => {
+      setStartupError(true);
+      notify('error', `초기화 실패: ${errorText(error)}`);
+    });
+  }, []);
   useEffect(() => {
-    const root = document.documentElement;
-    if (!settings || settings.theme === 'system') root.removeAttribute('data-theme');
-    else root.setAttribute('data-theme', settings.theme);
+    initialize();
+  }, [initialize]);
+  useEffect(() => {
+    const media = window.matchMedia('(max-width: 1120px)');
+    const change = (): void => {
+      setCompact(media.matches);
+      setExpandedCompact(false);
+    };
+    media.addEventListener('change', change);
+    return () => media.removeEventListener('change', change);
+  }, []);
+  const collapsed = preferences.collapsed || (compact && !expandedCompact);
+  useEffect(() => {
+    saveWorkspacePreferences(preferences);
+  }, [preferences]);
+  useEffect(() => {
+    const key = (event: KeyboardEvent): void => {
+      if (event.key === 'F5' && !event.ctrlKey && !event.altKey && !event.metaKey) {
+        event.preventDefault();
+        void call('player:command', { command: 'preferences' }).catch((error: unknown) =>
+          notify('error', errorText(error)),
+        );
+      }
+    };
+    window.addEventListener('keydown', key);
+    return () => window.removeEventListener('keydown', key);
+  }, []);
+  useEffect(() => {
+    if (!settings || settings.theme === 'system')
+      document.documentElement.removeAttribute('data-theme');
+    else document.documentElement.dataset.theme = settings.theme;
   }, [settings]);
-
   return (
-    <div className="flex h-full flex-col">
-      <header className="flex items-center gap-4 border-b border-[var(--c-border)] bg-[var(--c-surface)] px-4 py-2">
-        <h1 className="text-base font-bold">VideoSlim Desktop</h1>
-        <nav aria-label="주 메뉴" className="flex gap-1">
-          {TABS.map((t) => (
-            <button
-              key={t.id}
-              type="button"
-              aria-current={tab === t.id ? 'page' : undefined}
-              onClick={() => setTab(t.id)}
-              className={`rounded px-3 py-1.5 text-sm ${tab === t.id ? 'bg-[var(--c-accent)] text-[var(--c-accent-text)]' : 'hover:bg-[var(--c-surface-2)]'}`}
+    <BrowserSessionContext.Provider value={browserSession}>
+      <SettingsNavigationContext.Provider value={() => navigate('settings')}>
+        <AppShell
+          active={preferences.active}
+          collapsed={collapsed}
+          navigating={navigating}
+          onNavigate={navigate}
+          onLock={
+            lockEnabled
+              ? () => {
+                  void (async () => {
+                    try {
+                      if (!beforeLeave.current || (await beforeLeave.current())) await onLock?.();
+                    } catch (error) {
+                      notify('error', errorText(error));
+                    }
+                  })();
+                }
+              : undefined
+          }
+          onToggle={() => {
+            setExpandedCompact(collapsed);
+            setPreferences((old) => ({ ...old, collapsed: !collapsed }));
+          }}
+        >
+          <NativeDspRuntime />
+          <NativeDualSubtitleRuntime />
+          {tools && !tools.ready && (
+            <div role="alert" className="tool-alert">
+              <Icon name="help" />
+              <div>
+                <strong>미디어 도구를 확인해주세요</strong>
+                <p>영상 분석·압축을 시작할 수 없습니다. 설정에서 FFmpeg 경로를 확인하세요.</p>
+              </div>
+              <Button variant="secondary" onClick={() => void recheckTools()}>
+                다시 확인
+              </Button>
+              <Button onClick={() => navigate('settings')}>설정 열기</Button>
+            </div>
+          )}
+          {!ready ? (
+            <div className="workspace-loading" role="status">
+              {startupError ? (
+                <>
+                  <p>작업 환경을 불러오지 못했습니다.</p>
+                  <Button
+                    variant="secondary"
+                    onClick={() => {
+                      setStartupError(false);
+                      initialize();
+                    }}
+                  >
+                    초기화 다시 시도
+                  </Button>
+                </>
+              ) : (
+                <>
+                  <span className="loading-bar" />
+                  작업 공간을 준비하고 있습니다
+                </>
+              )}
+            </div>
+          ) : (
+            <WorkspaceBoundary
+              key={`${preferences.active}:${revision}`}
+              onRetry={() => setRevision((value) => value + 1)}
             >
-              {t.label}
-            </button>
-          ))}
-        </nav>
-        <span className="ml-auto text-xs text-[var(--c-muted)]">
-          오프라인 처리 · 원본은 수정되지 않습니다
-        </span>
-      </header>
-
-      {tools && !tools.ready && (
-        <div
-          role="alert"
-          className="flex flex-wrap items-center gap-3 border-b border-[var(--c-danger)] bg-[var(--c-surface)] px-4 py-2 text-sm"
-        >
-          <span className="font-semibold text-[var(--c-danger)]">
-            FFmpeg 를 사용할 수 없어 분석·압축을 시작할 수 없습니다.
-          </span>
-          <span className="text-[var(--c-muted)]">
-            {tools.ffmpeg.error ?? tools.ffprobe.error} · 설정에서 경로를 지정하거나 앱을 다시
-            설치하세요.
-          </span>
-          <Button onClick={() => void recheckTools()}>다시 확인</Button>
-          <Button onClick={() => setTab('settings')}>설정 열기</Button>
-        </div>
-      )}
-
-      {notice && (
-        <div
-          role="status"
-          aria-live="polite"
-          className={`border-b px-4 py-2 text-sm ${notice.kind === 'error' ? 'border-[var(--c-danger)] text-[var(--c-danger)]' : 'border-[var(--c-border)] text-[var(--c-muted)]'}`}
-        >
-          {notice.text}
-        </div>
-      )}
-
-      <main className="min-h-0 flex-1 overflow-auto">
-        {!ready ? (
-          <div className="p-6 text-[var(--c-muted)]">불러오는 중…</div>
-        ) : tab === 'library' ? (
-          <LibraryPage onCompare={openCompare} onEdit={openEditor} onViewer={openViewer} />
-        ) : tab === 'viewer' ? (
-          <ViewerPage key={viewerKey} seed={viewerSeed} />
-        ) : tab === 'youtube' ? (
-          <YouTubePage
-            embedEnabled={settings?.youtubeEmbedEnabled ?? false}
-            onOpenSettings={() => setTab('settings')}
-          />
-        ) : tab === 'jobs' ? (
-          <JobsPage />
-        ) : tab === 'compare' ? (
-          <ComparePage key={compareJobId ?? 'none'} initialJobId={compareJobId} />
-        ) : tab === 'editor' ? (
-          <ImageEditorPage key={editorPath ?? 'none'} initialPath={editorPath} />
-        ) : tab === 'video' ? (
-          <VideoEditorPage />
-        ) : tab === 'history' ? (
-          <HistoryPage />
-        ) : (
-          <SettingsPage />
-        )}
-      </main>
-    </div>
+              <Suspense
+                fallback={
+                  <div className="workspace-loading" role="status">
+                    <span className="loading-bar" />
+                    화면을 불러오는 중
+                  </div>
+                }
+              >
+                <WorkspaceRouter
+                  id={preferences.active}
+                  context={{
+                    nasSession,
+                    navigate,
+                    registerBeforeLeave,
+                    compareJobId,
+                    imagePath,
+                    captureRequest,
+                    viewerSeed,
+                    viewerKey,
+                    playbackSession,
+                    openNativePlayer: () => {
+                      playbackRequest.current++;
+                      setPlaybackSession(null);
+                    },
+                    openPlayer: (id, items) =>
+                      void move('player', async () => {
+                        const next = createPlaybackSession(id, items, playbackRequest.current + 1);
+                        playbackRequest.current = next.revision;
+                        await call('player:close');
+                        if (playbackRequest.current !== next.revision) return;
+                        setPlaybackSession(next);
+                      }),
+                    openCompare: (id) => void move('compare', () => setCompareJobId(id)),
+                    openImage: (path) => void move('editor', () => setImagePath(path)),
+                    openViewer: (ids, startId) =>
+                      void move('viewer', () => {
+                        setViewerSeed({ ids, startId });
+                        setViewerKey((value) => value + 1);
+                      }),
+                  }}
+                />
+              </Suspense>
+            </WorkspaceBoundary>
+          )}
+          {notice && notice.id !== dismissedNotice && (
+            <div
+              className={`app-notice ${notice.kind === 'error' ? 'is-error' : ''}`}
+              role={notice.kind === 'error' ? 'alert' : 'status'}
+              aria-live={notice.kind === 'error' ? 'assertive' : 'polite'}
+            >
+              <span>{notice.text}</span>
+              <button
+                type="button"
+                aria-label="알림 닫기"
+                onClick={() => setDismissedNotice(notice.id)}
+              >
+                <Icon name="close" size={16} />
+              </button>
+            </div>
+          )}
+        </AppShell>
+      </SettingsNavigationContext.Provider>
+    </BrowserSessionContext.Provider>
   );
 }

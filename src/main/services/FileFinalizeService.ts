@@ -5,7 +5,7 @@
  * - 원본 파일에는 어떤 쓰기도 하지 않는다. 출력은 항상 새 파일이다.
  * - 출력 경로가 원본과 같으면 거부한다 (대소문자 무시 비교 포함).
  * - 확정은 같은 볼륨 안에서 수행한다. 우선 hard link 로 "이미 있으면 실패"를 원자적으로 보장하고,
- *   링크를 지원하지 않는 파일시스템(exFAT 등)에서만 존재 검사 후 rename 으로 대체한다.
+ *   링크를 지원하지 않는 파일시스템에서는 배타적 복사로 기존 대상의 덮어쓰기를 막는다.
  * - 정리는 앱이 만든 임시 파일(파일명에 TEMP_MARKER 포함)만 대상으로 한다.
  */
 import fs from 'node:fs';
@@ -93,10 +93,10 @@ function fmtMiB(bytes: number): string {
 /**
  * 임시 파일을 최종 경로로 옮긴다. 대상이 이미 있으면 실패한다 (덮어쓰기 금지).
  */
-export function finalizeFile(tempPath: string, finalPath: string): void {
+export async function finalizeFile(tempPath: string, finalPath: string): Promise<void> {
   try {
     // link 는 대상이 있으면 EEXIST 로 실패한다. 원자적이며 덮어쓰지 않는다.
-    fs.linkSync(tempPath, finalPath);
+    await fs.promises.link(tempPath, finalPath);
     // 결과는 이미 확정 경로에 있다. 임시 이름 삭제가 실패해도(백신 잠금 등) 호출자의 정리 단계가 다시 지운다.
     removeAppTempFile(tempPath);
     return;
@@ -120,10 +120,18 @@ export function finalizeFile(tempPath: string, finalPath: string): void {
       throw err;
     }
   }
-  if (fs.existsSync(finalPath)) {
-    throw new AppError('OUTPUT_PATH_CONFLICT', `이미 존재하는 파일: ${path.basename(finalPath)}`);
+  try {
+    await fs.promises.copyFile(tempPath, finalPath, fs.constants.COPYFILE_EXCL);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'EEXIST')
+      throw new AppError(
+        'OUTPUT_PATH_CONFLICT',
+        `이미 존재하는 파일: ${path.basename(finalPath)}`,
+        { cause: error },
+      );
+    throw error;
   }
-  fs.renameSync(tempPath, finalPath);
+  removeAppTempFile(tempPath);
 }
 
 /** 앱이 만든 임시 파일만 삭제한다. 그 밖의 경로는 건드리지 않는다. */

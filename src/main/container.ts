@@ -1,15 +1,31 @@
+import type { AnnotationRender } from './services/image/AnnotationRenderer';
+import { AudioEditorService } from './services/audio/AudioEditorService';
 /**
  * 서비스 조립 루트 (Electron 비의존).
  *
  * Electron 의 app 경로 등 플랫폼 값은 호출자가 넘긴다. 그래서 통합 테스트도 같은 조립 코드를 쓴다.
  */
 import path from 'node:path';
+import { OperationScope } from './services/OperationScope';
+import { PlexService } from './services/plex/PlexService';
+import { NasService } from './services/NasService';
+import fs from 'node:fs/promises';
+import { OpenSubtitlesProvider } from './services/subtitles/OpenSubtitlesProvider';
+import { OnlineSubtitleService } from './services/subtitles/OnlineSubtitleService';
+import { CaptionTranslator } from './services/subtitles/CaptionTranslator';
+import { CinemaService } from './services/library/CinemaService';
+import type { PlayerStatus } from '../shared/types/domain';
+import { NasFileManager } from './services/NasFileManager';
+import { moveNasNoReplace } from './platform/nasMove';
+import { NasCredentials, type NasCredentialPort } from './services/NasCredentials';
 import type { ToolStatus } from '../shared/types/domain';
 import { openDatabase, type Db } from './database/Database';
 import { JobRepository } from './repositories/JobRepository';
 import { SettingsRepository } from './repositories/SettingsRepository';
 import { Logger } from './platform/logger';
 import { AppError } from './services/AppError';
+import { NativePlayerService } from './services/NativePlayerService';
+import { NextPlayerService } from './services/NextPlayerService';
 import { ExternalSubtitleService } from './services/ExternalSubtitleService';
 import { FFmpegProcessService } from './services/FFmpegProcessService';
 import { FFmpegToolLocator, type LocatorOptions } from './services/FFmpegToolLocator';
@@ -33,6 +49,13 @@ import { VideoEditService, findDefaultFont } from './services/edit/VideoEditServ
 import type { EventChannel } from '../shared/contracts/ipc';
 
 export interface ContainerOptions {
+  renderAnnotations?: AnnotationRender;
+  appVersion?: string;
+  nasCredentials?: NasCredentialPort;
+  canAccess?: () => boolean;
+  accessVersion?: () => number;
+  nextPlayerDir?: string | null;
+  nativePlayerDir?: string | null;
   /** 사용자 데이터 디렉터리 (DB, 로그, 임시 파일) */
   userDataDir: string;
   /** 번들 바이너리 디렉터리. 없으면 null */
@@ -46,6 +69,15 @@ export interface ContainerOptions {
 }
 
 export interface AppServices {
+  audioEditor: AudioEditorService;
+  plex: PlexService;
+  translator: CaptionTranslator;
+  onlineSubtitles: OnlineSubtitleService;
+  cinema: CinemaService;
+  nasFiles: NasFileManager;
+  nas: NasService;
+  player: NextPlayerService;
+  nativePlayer: NativePlayerService;
   db: Db;
   logger: Logger;
   settings: SettingsRepository;
@@ -78,8 +110,37 @@ export function createServices(opts: ContainerOptions): AppServices {
   const logsDir = path.join(opts.userDataDir, 'logs');
   const tempRoot = path.join(opts.userDataDir, 'tmp');
   const logger = new Logger(logsDir, { echoToConsole: opts.echoLogs ?? false });
+  let recordPlayback: (state: PlayerStatus) => void = () => {};
+  const player = new NextPlayerService({
+    canAccess: opts.canAccess,
+    directory: opts.nextPlayerDir ?? null,
+    dataDir: path.join(opts.userDataDir, 'player'),
+    changed: (state) => {
+      recordPlayback(state);
+      opts.emit('player:changed', state);
+    },
+  });
+  const nativePlayer = new NativePlayerService({
+    canAccess: opts.canAccess,
+    directory: opts.nativePlayerDir ?? null,
+    tempRoot,
+    changed: (status) => opts.emit('native:changed', status),
+  });
   const db = openDatabase(path.join(opts.userDataDir, 'videoslim.sqlite'));
   const settings = new SettingsRepository(db);
+  const nas = new NasService(
+    db,
+    undefined,
+    undefined,
+    opts.nasCredentials ? new NasCredentials(db, opts.nasCredentials) : undefined,
+  );
+  const nasFiles = new NasFileManager(
+    db,
+    (id) => nas.managementRoot(id),
+    moveNasNoReplace,
+    (task) => opts.emit('nas:files.changed', task),
+    opts.canAccess,
+  );
   const jobs = new JobRepository(db);
   const proc = new FFmpegProcessService(logger);
   const locator = new FFmpegToolLocator(proc);
@@ -135,6 +196,14 @@ export function createServices(opts: ContainerOptions): AppServices {
   };
   const libraryRepo = new LibraryRepository(db);
   const tokens = new MediaTokenRegistry();
+  const audioEditor = new AudioEditorService({
+    proc,
+    tools: requireTools,
+    tokens,
+    tempRoot,
+    canAccess: opts.canAccess,
+    accessVersion: opts.accessVersion,
+  });
   const limitBytes = (): number => settings.get().cacheLimitMiB * 1024 * 1024;
   const thumbs = new ThumbnailService({
     repo: libraryRepo,
@@ -176,6 +245,115 @@ export function createServices(opts: ContainerOptions): AppServices {
     logger,
     limitBytes,
   });
+  const cinema = new CinemaService(
+    db,
+    library,
+    tokens,
+    path.join(opts.userDataDir, 'movie-posters'),
+    opts.nasCredentials,
+    opts.canAccess,
+    opts.accessVersion,
+    undefined,
+    (state) => opts.emit('cinema:import.changed', state),
+    async (file) => {
+      const connection = nas
+        .list()
+        .find((entry) => file.toLowerCase().startsWith(entry.path.toLowerCase() + '\\'));
+      if (connection) await nas.managementRoot(connection.id);
+    },
+  );
+  recordPlayback = (state) => cinema.recordPlayback(state);
+  const plex = new PlexService(
+    db,
+    opts.nasCredentials,
+    tokens,
+    path.join(opts.userDataDir, 'plex-posters'),
+    {
+      begin: () => player.reserve(),
+      play: async (id, relative, position, verify, ticket) => {
+        const file = await nas.video(id, relative);
+        verify();
+        await player.open(`nas:${id}`, file, true, verify, ticket);
+        verify();
+        if (position > 0) {
+          const session = player.status().mediaSession;
+          const until = Date.now() + 12000;
+          while (Date.now() < until) {
+            verify();
+            const current = player.status();
+            if (
+              !current.running ||
+              current.itemId !== `nas:${id}` ||
+              !session ||
+              current.mediaSession !== session
+            )
+              throw new AppError(
+                'INVALID_STATE',
+                '재생 영상이 변경되어 Plex 이어보기를 중단했습니다.',
+              );
+            if (current.state === 'Playing' && current.canSeek && current.durationMs > 0)
+              return player.command({
+                command: 'seek',
+                value: Math.max(0, Math.min(position, current.durationMs - 1000)),
+              });
+            await new Promise<void>((resolve) => setTimeout(resolve, 100));
+          }
+          throw new AppError(
+            'PLAYER_FAILED',
+            '재생은 시작했지만 Plex 이어보기 위치를 적용하지 못했습니다.',
+          );
+        }
+        return player.status();
+      },
+    },
+    opts.canAccess,
+    opts.accessVersion,
+  );
+  const onlineProvider = new OpenSubtitlesProvider(
+    db,
+    opts.nasCredentials,
+    () => {
+      if (opts.canAccess && !opts.canAccess()) throw new AppError('AUTH_REQUIRED');
+    },
+    opts.accessVersion ?? (() => 0),
+    opts.appVersion ?? '1.30.0',
+  );
+  const onlineSubtitles = new OnlineSubtitleService(
+    db,
+    onlineProvider,
+    path.join(opts.userDataDir, 'online-subtitles'),
+    async (id) => {
+      if (id.startsWith('nas:')) {
+        const expected = player.resolveOnlineSubtitleTarget(id);
+        const root = await nas.managementRoot(id.slice(4));
+        const file = await nas.video(id.slice(4), path.relative(root, expected));
+        if (player.resolveOnlineSubtitleTarget(id) !== expected)
+          throw new AppError('INPUT_CHANGED');
+        const stat = await fs.stat(file);
+        return { path: file, size: stat.size, mtime: stat.mtimeMs };
+      }
+      const item = library.get(id);
+      if (item.kind !== 'video' || item.missing) throw new AppError('INPUT_MISSING');
+      return { path: item.path, size: item.sizeBytes, mtime: item.mtimeMs };
+    },
+    (id, file, expected) => player.loadOnlineSubtitle(id, file, expected),
+    opts.canAccess,
+    opts.accessVersion,
+  );
+  const translator = new CaptionTranslator(
+    db,
+    opts.nasCredentials,
+    (id) => {
+      if (id.startsWith('nas:')) {
+        player.resolveOnlineSubtitleTarget(id);
+        return;
+      }
+      const item = library.get(id);
+      if (item.kind !== 'video' || item.missing) throw new AppError('INPUT_MISSING');
+    },
+    opts.canAccess,
+    opts.accessVersion,
+  );
   const videoEdit = new VideoEditService({
     repo: new EditProjectRepository(db),
     library: libraryRepo,
@@ -207,6 +385,9 @@ export function createServices(opts: ContainerOptions): AppServices {
     logger,
   });
   const imageEdit = new ImageEditService({
+    renderAnnotations: opts.renderAnnotations,
+    canAccess: opts.canAccess,
+    accessVersion: opts.accessVersion,
     proc,
     probe,
     tools: requireTools,
@@ -217,23 +398,33 @@ export function createServices(opts: ContainerOptions): AppServices {
     indexFile: (p) => library.indexFile(p),
   });
 
+  const operations = new OperationScope();
   return {
+    audioEditor: operations.guard(audioEditor),
+    translator,
+    plex,
+    onlineSubtitles,
+    cinema,
+    nasFiles,
+    nas: operations.guard(nas),
+    player,
+    nativePlayer,
     db,
     logger,
-    settings,
-    jobs,
+    settings: operations.guard(settings),
+    jobs: operations.guard(jobs),
     proc,
     locator,
     probe,
     runner,
     queue,
-    library,
+    library: operations.guard(library),
     indexer,
     previews,
-    imageEdit,
-    archive,
-    videoEdit,
-    clipCut,
+    imageEdit: operations.guard(imageEdit),
+    archive: operations.guard(archive),
+    videoEdit: operations.guard(videoEdit),
+    clipCut: operations.guard(clipCut),
     tokens,
     toolStatus: () => status,
     refreshTools: () => {
@@ -267,12 +458,24 @@ export function createServices(opts: ContainerOptions): AppServices {
     tempRoot,
     logsDir,
     close: async () => {
+      operations.stop();
+      const editsDone = videoEdit.shutdown();
+      await audioEditor.shutdown();
+      await plex.shutdown();
+      translator.shutdown();
+      await onlineSubtitles.shutdown();
+      cinema.shutdown();
+      await nasFiles.shutdown();
+      await player.shutdown();
+      await nativePlayer.shutdown();
       indexer.cancel();
-      videoEdit.shutdown();
       previews.shutdown();
       await queue.shutdown();
       await indexer.idle();
       await proc.terminateAll();
+      await editsDone;
+      await operations.idle();
+      await videoEdit.shutdown();
       db.close();
     },
   };

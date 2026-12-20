@@ -55,6 +55,11 @@ export class LibraryService {
       throw new AppError('LIBRARY_ROOT_INVALID', dirPath, { cause: err });
     }
     if (!st.isDirectory()) throw new AppError('LIBRARY_ROOT_INVALID', '폴더가 아닙니다');
+    return this.addVerifiedRoot(dirPath, includeSubfolders);
+  }
+
+  /** Main-process NAS service has already verified the directory asynchronously. */
+  addVerifiedRoot(dirPath: string, includeSubfolders: boolean): LibraryRoot {
     const key = normalizeForCompare(dirPath);
     for (const r of this.deps.repo.rootPathKeys()) {
       if (r.pathKey === key) throw new AppError('LIBRARY_ROOT_INVALID', '이미 등록된 폴더입니다');

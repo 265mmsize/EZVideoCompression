@@ -9,6 +9,7 @@
  */
 import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
+import fsp from 'node:fs/promises';
 import path from 'node:path';
 import type { IndexingState, MediaKind, ProbeResult } from '../../../shared/types/domain';
 import type { LibraryRepository } from '../../repositories/LibraryRepository';
@@ -102,6 +103,51 @@ export function scanRoot(
   return { files, truncated: false, unreadableDirs };
 }
 
+/** SMB enumeration never blocks Electron's main event loop. Cancellation is checked after every OS read. */
+export async function scanNetworkRoot(
+  root: string,
+  recursive: boolean,
+  shouldStop: () => boolean,
+): Promise<ReturnType<typeof scanRoot>> {
+  const files: ScannedFile[] = [];
+  const unreadableDirs: string[] = [];
+  const stack = [root];
+  let directories = 0;
+  while (stack.length > 0 && !shouldStop()) {
+    if (++directories > MAX_ITEMS_PER_ROOT) return { files, truncated: true, unreadableDirs };
+    const dir = stack.pop() as string;
+    try {
+      const entries = await fsp.opendir(dir);
+      for await (const entry of entries) {
+        if (shouldStop()) break;
+        if (entry.name.startsWith('.') || entry.isSymbolicLink()) continue;
+        const full = path.join(dir, entry.name);
+        if (entry.isDirectory()) {
+          if (recursive) {
+            if (stack.length + directories >= MAX_ITEMS_PER_ROOT)
+              return { files, truncated: true, unreadableDirs };
+            stack.push(full);
+          }
+        } else if (entry.isFile() && !entry.name.includes('.vslim-tmp-')) {
+          const kind = kindOfExtension(path.extname(entry.name));
+          if (kind === 'other') continue;
+          try {
+            const stat = await fsp.stat(full);
+            files.push({ path: full, kind, sizeBytes: stat.size, mtimeMs: stat.mtimeMs });
+          } catch {
+            unreadableDirs.push(dir);
+            continue;
+          }
+          if (files.length >= MAX_ITEMS_PER_ROOT) return { files, truncated: true, unreadableDirs };
+        }
+      }
+    } catch {
+      unreadableDirs.push(dir);
+    }
+  }
+  return { files, truncated: false, unreadableDirs };
+}
+
 export class LibraryIndexer {
   private queue: string[] = [];
   private running = false;
@@ -178,7 +224,9 @@ export class LibraryIndexer {
     });
     await this.deps.toolsReady();
 
-    const scan = scanRoot(root.path, root.includeSubfolders, () => controller.signal.aborted);
+    const scan = root.path.startsWith('\\\\')
+      ? await scanNetworkRoot(root.path, root.includeSubfolders, () => controller.signal.aborted)
+      : scanRoot(root.path, root.includeSubfolders, () => controller.signal.aborted);
     if (scan.truncated) {
       this.deps.logger.warn('index truncated', { rootId, max: MAX_ITEMS_PER_ROOT });
     }
@@ -226,8 +274,14 @@ export class LibraryIndexer {
 
     if (!controller.signal.aborted) {
       this.deps.repo.touchItems(unchanged, this.now());
-      const gone = this.deps.repo.markMissingExcept(rootId, seen);
-      this.deps.repo.setRootIndexed(rootId, this.now());
+      const complete = !scan.truncated && scan.unreadableDirs.length === 0;
+      const gone = complete ? this.deps.repo.markMissingExcept(rootId, seen) : 0;
+      if (complete) this.deps.repo.setRootIndexed(rootId, this.now());
+      else
+        this.patch({
+          lastError:
+            '일부 폴더를 읽지 못했거나 스캔 한도에 도달했습니다. 기존 항목의 없음 표시는 변경하지 않았습니다. 연결을 확인하고 다시 분석하세요.',
+        });
       this.deps.logger.info('index done', {
         rootId,
         files: scan.files.length,

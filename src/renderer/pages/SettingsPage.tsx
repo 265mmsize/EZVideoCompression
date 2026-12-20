@@ -1,3 +1,4 @@
+import { SoundEffectsSettings } from '../features/audio/SoundEffectsSettings';
 import { useEffect, useState, type ReactNode } from 'react';
 import type { AppSettings, JobSettings } from '../../shared/types/domain';
 import {
@@ -10,6 +11,10 @@ import { MODE_LABELS } from '../../shared/contracts/ipc';
 import { useAppStore } from '../hooks/useAppStore';
 import { exportLogs, recheckTools, saveAppSettings } from '../actions';
 import { Button } from '../components/ui';
+import { SecuritySettings } from '../features/security/SecuritySettings';
+import { OpenSubtitleSettings } from '../features/subtitles/OpenSubtitleSettings';
+import { GoogleTranslationSettings } from '../features/subtitles/GoogleTranslationSettings';
+import { PlexConnectionSettings } from '../features/plex/PlexConnectionSettings';
 import { libraryApi } from '../library/libraryActions';
 import { formatBytes } from '../format';
 import type { CacheStats } from '../../shared/types/domain';
@@ -29,6 +34,11 @@ export function SettingsPage(): ReactNode {
   return (
     <div className="max-w-3xl space-y-6 p-4">
       <h1 className="text-lg font-semibold">설정</h1>
+      <SecuritySettings />
+      <SoundEffectsSettings />
+      <OpenSubtitleSettings />
+      <GoogleTranslationSettings />
+      <PlexConnectionSettings />
 
       <Group title="화면">
         <label className="flex items-center gap-2 text-sm">
@@ -184,18 +194,10 @@ export function SettingsPage(): ReactNode {
           />
           폴더 추가 시 하위 폴더를 기본으로 포함
         </label>
-        <label className="flex items-start gap-2 text-sm">
-          <input
-            type="checkbox"
-            className="mt-1"
-            checked={settings.youtubeEmbedEnabled}
-            onChange={(e) => save({ youtubeEmbedEnabled: e.target.checked })}
-          />
-          <span>
-            유튜브 임베드 재생 허용 (기본: 꺼짐). 켜면 유튜브 서버에 접속합니다. 영상은 파일로 받지
-            않고 플레이어에서 스트리밍으로만 재생합니다.
-          </span>
-        </label>
+        <p className="text-sm text-[var(--c-muted)]">
+          온라인 OTT·뮤직은 해당 화면에서 서비스를 선택할 때 접속합니다. 웹 로그인 정보는 잠금·앱
+          종료 시 지워지며, 시청 화면의 세션 지우기로도 초기화할 수 있습니다.
+        </p>
         <PathField
           label="결과 접미사"
           value={settings.outputSuffix}

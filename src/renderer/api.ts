@@ -10,6 +10,7 @@ import type {
   VideoSlimApi,
 } from '../shared/contracts/ipc';
 import type { ErrorCode } from '../shared/types/errors';
+import { decodeIpcError } from '../shared/ipcError';
 
 export class RendererError extends Error {
   constructor(
@@ -28,7 +29,7 @@ declare global {
 }
 
 function bridge(): VideoSlimApi {
-  const api = (window as Partial<Window>).videoSlim;
+  const api = (globalThis as { videoSlim?: VideoSlimApi }).videoSlim;
   if (!api) {
     throw new RendererError('UNKNOWN', 'preload 브리지가 없습니다. 앱을 다시 시작하세요.');
   }
@@ -51,6 +52,8 @@ export async function call<C extends InvokeChannel>(
     return await api.invoke(channel, request);
   } catch (err) {
     const e = err as { code?: string; detail?: string | null; message?: string };
+    const decoded = decodeIpcError(e.message);
+    if (decoded) throw new RendererError(decoded.code, decoded.detail);
     const known = typeof e.code === 'string' ? e.code : null;
     throw new RendererError((known ?? 'UNKNOWN') as ErrorCode, e.detail ?? e.message ?? null);
   }

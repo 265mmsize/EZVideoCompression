@@ -1,0 +1,105 @@
+<Window x:Class="NextPlayer.Desktop.Views.MainWindow" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" xmlns:vlc="clr-namespace:LibVLCSharp.WPF;assembly=LibVLCSharp.WPF"
+    Title="HongsPlayer" Topmost="{Binding AlwaysOnTop}" Width="{Binding WindowWidth}" Height="{Binding WindowHeight}" MinWidth="640" MinHeight="480" Background="{DynamicResource PageBrush}" Foreground="{DynamicResource TextBrush}" FontFamily="Segoe UI, Malgun Gothic" FontSize="13"
+    AllowDrop="True" Drop="OnDrop" DragOver="OnDragOver" Closing="OnClosing" PreviewKeyDown="OnKeyDown" AutomationProperties.AutomationId="MainWindow">
+  <Grid x:Name="LayoutRoot" Margin="12">
+    <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+    <DockPanel x:Name="HeaderControls" Grid.Row="0" Margin="0,0,0,8">
+      <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+        <Button Content="환경설정" Click="OnPreferences" AutomationProperties.AutomationId="PreferencesButton" ToolTip="F5"/>
+        <Button Content="테마" Command="{Binding ToggleThemeCommand}" AutomationProperties.AutomationId="ThemeButton" ToolTip="다크/라이트 모드"/>
+        <Button Content="전체 화면" Command="{Binding ToggleFullScreenCommand}" AutomationProperties.AutomationId="FullscreenButton" ToolTip="F11 / Esc"/>
+      </StackPanel>
+      <StackPanel Orientation="Horizontal"><Menu VerticalAlignment="Center" Background="Transparent" Foreground="{DynamicResource TextBrush}"><MenuItem Header="HongsPlayer ▾" FontWeight="SemiBold" Foreground="{DynamicResource TextBrush}">
+        <MenuItem Header="파일 열기" InputGestureText="Ctrl+O" Command="{Binding OpenFilesCommand}"/>
+        <MenuItem Header="폴더 열기" InputGestureText="Ctrl+Shift+O" Command="{Binding OpenFolderCommand}"/>
+        <Separator/><MenuItem Header="재생 / 일시정지" InputGestureText="Space" Command="{Binding TogglePlayCommand}"/>
+        <MenuItem Header="정지" Command="{Binding StopCommand}"/>
+        <MenuItem Header="고급 제어" InputGestureText="G / F7" Click="OnAdvanced"/>
+        <Separator/><MenuItem Header="재생목록" InputGestureText="F6" Command="{Binding TogglePlaylistCommand}"/>
+        <MenuItem Header="전체 화면" InputGestureText="Enter / F11" Command="{Binding ToggleFullScreenCommand}"/>
+        <MenuItem Header="환경설정" InputGestureText="F5" Click="OnPreferences"/>
+      </MenuItem></Menu>
+        <Button Content="파일 열기" Command="{Binding OpenFilesCommand}" AutomationProperties.AutomationId="OpenButton" ToolTip="Ctrl+O"/>
+        <Button Content="폴더 열기" Command="{Binding OpenFolderCommand}" AutomationProperties.AutomationId="FolderButton" ToolTip="Ctrl+Shift+O"/>
+      </StackPanel>
+    </DockPanel>
+    <Border x:Name="ErrorBanner" Grid.Row="1" BorderBrush="{DynamicResource ErrorBrush}" BorderThickness="1" CornerRadius="4" Padding="8" Margin="0,0,0,8">
+      <Border.Style><Style TargetType="Border"><Setter Property="Visibility" Value="Visible"/><Style.Triggers><DataTrigger Binding="{Binding Error}" Value="{x:Null}"><Setter Property="Visibility" Value="Collapsed"/></DataTrigger></Style.Triggers></Style></Border.Style>
+      <DockPanel><Button Content="닫기" DockPanel.Dock="Right" Command="{Binding DismissErrorCommand}"/><TextBlock Text="{Binding Error}" Foreground="{DynamicResource ErrorBrush}" TextWrapping="Wrap" AutomationProperties.AutomationId="ErrorText"/></DockPanel>
+    </Border>
+    <Grid x:Name="VideoStage" Grid.Row="2" ClipToBounds="True">
+      <Grid.ColumnDefinitions><ColumnDefinition Width="*"/>
+       <ColumnDefinition><ColumnDefinition.Style><Style TargetType="ColumnDefinition"><Setter Property="Width" Value="6"/><Style.Triggers><DataTrigger Binding="{Binding PlaylistVisible}" Value="False"><Setter Property="Width" Value="0"/></DataTrigger></Style.Triggers></Style></ColumnDefinition.Style></ColumnDefinition>
+       <ColumnDefinition><ColumnDefinition.Style><Style TargetType="ColumnDefinition"><Setter Property="Width" Value="280"/><Setter Property="MinWidth" Value="180"/><Style.Triggers><DataTrigger Binding="{Binding PlaylistVisible}" Value="False"><Setter Property="Width" Value="0"/><Setter Property="MinWidth" Value="0"/></DataTrigger></Style.Triggers></Style></ColumnDefinition.Style></ColumnDefinition>
+      </Grid.ColumnDefinitions>
+      <Border x:Name="VideoFrame" Background="Black" CornerRadius="6" BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1">
+        <vlc:VideoView x:Name="Video" AutomationProperties.AutomationId="VideoViewport" HorizontalAlignment="Stretch" VerticalAlignment="Stretch">
+          <Grid x:Name="OverlaySurface" Background="Transparent" TextElement.Foreground="{DynamicResource TextBrush}" MouseDown="OnVideoMouseDown" MouseWheel="OnVideoWheel" PreviewKeyDown="OnKeyDown" AllowDrop="True" Drop="OnDrop" DragOver="OnDragOver">
+            <Grid.Resources>
+              <SolidColorBrush x:Key="TextBrush" Color="#FFF4F4F5"/>
+              <SolidColorBrush x:Key="MutedBrush" Color="#FFB9BDC6"/>
+              <SolidColorBrush x:Key="PanelBrush" Color="#9923262E"/>
+              <SolidColorBrush x:Key="BorderBrush" Color="#66565B66"/>
+            </Grid.Resources>
+            <Grid.ContextMenu><ContextMenu>
+              <MenuItem Header="파일 열기" Command="{Binding OpenFilesCommand}"/><MenuItem Header="재생 / 일시정지" Command="{Binding TogglePlayCommand}"/>
+              <MenuItem Header="정지" Command="{Binding StopCommand}"/><Separator/><MenuItem Header="전체 화면" Command="{Binding ToggleFullScreenCommand}"/>
+              <MenuItem Header="고급 제어" InputGestureText="F7" Click="OnAdvanced"/><MenuItem Header="재생목록" InputGestureText="F6" Command="{Binding TogglePlaylistCommand}"/>
+              <Separator/><MenuItem Header="환경설정" InputGestureText="F5" Click="OnPreferences"/>
+            </ContextMenu></Grid.ContextMenu>
+            <Canvas x:Name="CaptionLayer" IsHitTestVisible="False" ClipToBounds="True" AutomationProperties.AutomationId="DualCaptionLayer"/>
+            <Border x:Name="OverlayTop" Panel.ZIndex="10" AutomationProperties.AutomationId="FullscreenTopControls" Visibility="Collapsed" VerticalAlignment="Top" Background="#B3181A20" Padding="12">
+              <StackPanel x:Name="OverlayTopContent"/>
+            </Border>
+            <Border x:Name="OverlayBottom" Panel.ZIndex="10" AutomationProperties.AutomationId="FullscreenBottomControls" Visibility="Collapsed" VerticalAlignment="Bottom" Background="#B3181A20" Padding="12"/>
+          </Grid>
+        </vlc:VideoView>
+      </Border>
+      <GridSplitter x:Name="PlaylistSplitter" Grid.Column="1" Width="6" HorizontalAlignment="Stretch" Background="Transparent" Visibility="{Binding PlaylistVisible, Converter={StaticResource BoolVisibility}}"/>
+      <Border x:Name="PlaylistPanel" Panel.ZIndex="20" Grid.Column="2" Background="{DynamicResource PanelBrush}" CornerRadius="6" Padding="8" Visibility="{Binding PlaylistVisible, Converter={StaticResource BoolVisibility}}">
+        <DockPanel>
+          <StackPanel DockPanel.Dock="Top"><TextBlock Text="재생목록" FontWeight="SemiBold" Margin="4,2,0,8"/>
+            <TextBox Text="{Binding Search, UpdateSourceTrigger=PropertyChanged}" AutomationProperties.Name="재생목록 검색" AutomationProperties.AutomationId="SearchBox" ToolTip="파일 이름 필터 (원본 목록은 유지)"/>
+            <WrapPanel><Button Content="재생" Command="{Binding PlaySelectedCommand}" AutomationProperties.AutomationId="PlaySelectedButton"/>
+              <Button Content="제거" Command="{Binding RemoveSelectedCommand}" AutomationProperties.AutomationId="RemoveButton"/>
+              <Button Content="↑" Command="{Binding MoveUpCommand}" AutomationProperties.Name="위로 이동"/>
+              <Button Content="↓" Command="{Binding MoveDownCommand}" AutomationProperties.Name="아래로 이동"/></WrapPanel>
+          </StackPanel>
+          <StackPanel DockPanel.Dock="Bottom" Margin="0,8,0,0">
+            <CheckBox Content="자동 다음 파일" IsChecked="{Binding AutoNext}" AutomationProperties.AutomationId="AutoNextCheck"/>
+            <CheckBox Content="파일별 위치 기억" IsChecked="{Binding ResumePosition}" AutomationProperties.AutomationId="ResumeCheck"/>
+            <Button Content="{Binding RepeatText}" Command="{Binding CycleRepeatCommand}" AutomationProperties.AutomationId="RepeatButton"/>
+          </StackPanel>
+          <ListBox ItemsSource="{Binding FilteredItems}" SelectedItem="{Binding SelectedItem}" MouseDoubleClick="OnPlaylistDoubleClick" AutomationProperties.AutomationId="Playlist" AutomationProperties.Name="재생목록">
+            <ListBox.ItemTemplate><DataTemplate><TextBlock Text="{Binding Name}" ToolTip="{Binding Path}" Padding="5,8" TextTrimming="CharacterEllipsis"/></DataTemplate></ListBox.ItemTemplate>
+          </ListBox>
+        </DockPanel>
+      </Border>
+    </Grid>
+    <StackPanel x:Name="TransportControls" Grid.Row="3" Margin="0,8,0,0">
+      <DockPanel><TextBlock Text="{Binding TimeText}" DockPanel.Dock="Right" VerticalAlignment="Center" AutomationProperties.AutomationId="TimeText"/><TextBlock Text="{Binding CurrentName}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" Margin="4" AutomationProperties.AutomationId="CurrentMediaText"/></DockPanel>
+      <Slider Minimum="0" Maximum="{Binding DurationSeconds}" Value="{Binding PositionSeconds, Mode=TwoWay}" IsEnabled="{Binding CanSeek}" AutomationProperties.Name="재생 위치" AutomationProperties.AutomationId="SeekSlider" SmallChange="1" LargeChange="10"/>
+      <DockPanel>
+        <Button Content="목록" DockPanel.Dock="Right" Command="{Binding TogglePlaylistCommand}" AutomationProperties.AutomationId="PlaylistToggleButton" ToolTip="F6"/>
+        <StackPanel DockPanel.Dock="Right" Orientation="Horizontal"><Button Content="음소거" Command="{Binding ToggleMuteCommand}" AutomationProperties.AutomationId="MuteButton"/>
+          <CheckBox Content="음소거" IsChecked="{Binding Muted}" AutomationProperties.AutomationId="MuteCheck" VerticalAlignment="Center"/>
+          <Slider Width="120" Minimum="0" Maximum="100" Value="{Binding Volume, Mode=TwoWay}" IsSnapToTickEnabled="True" TickFrequency="1" AutomationProperties.Name="볼륨" AutomationProperties.AutomationId="VolumeSlider"/>
+          <TextBlock Text="{Binding Volume}" Width="30" VerticalAlignment="Center"/>
+        </StackPanel>
+        <StackPanel Orientation="Horizontal"><Button Content="이전" Command="{Binding PreviousCommand}" AutomationProperties.AutomationId="PreviousButton"/>
+          <Button Content="재생 / 일시정지" Command="{Binding TogglePlayCommand}" AutomationProperties.AutomationId="PlayPauseButton" ToolTip="Space"/>
+          <Button Content="정지" Command="{Binding StopCommand}" AutomationProperties.AutomationId="StopButton"/>
+          <Button Content="다음" Command="{Binding NextCommand}" AutomationProperties.AutomationId="NextButton"/>
+          <TextBlock Text="{Binding StateText}" VerticalAlignment="Center" Margin="10,0" Foreground="{DynamicResource AccentBrush}" AutomationProperties.AutomationId="StateText"/>
+          <Button Content="고급 제어" Click="OnAdvanced" AutomationProperties.AutomationId="AdvancedButton" ToolTip="배속 · A-B · 북마크 · 자막 · 프레임 분석 (G)"/>
+          <TextBlock Text="{Binding RateText}" VerticalAlignment="Center" ToolTip="요청 배속"/>
+        </StackPanel>
+      </DockPanel>
+    </StackPanel>
+    <DockPanel x:Name="DiagnosticsPanel" Grid.Row="4" Margin="4,8,0,0">
+      <Button Content="작업 취소" DockPanel.Dock="Right" Click="OnCancel" Visibility="{Binding IsWorking, Converter={StaticResource BoolVisibility}}"/>
+      <ProgressBar DockPanel.Dock="Top" Height="3" IsIndeterminate="True" Visibility="{Binding IsWorking, Converter={StaticResource BoolVisibility}}"/>
+      <TextBlock Text="{Binding Status}" Foreground="{DynamicResource MutedBrush}" TextTrimming="CharacterEllipsis" AutomationProperties.AutomationId="DiagnosticsText"/>
+    </DockPanel>
+  </Grid>
+</Window>

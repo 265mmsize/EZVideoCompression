@@ -1,0 +1,44 @@
+.precision-bar {
+  border-block: 1px solid var(--c-border);
+  background: var(--c-surface-2);
+  padding: 10px 12px;
+}
+.precision-transport,
+.precision-trim {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+.precision-trim {
+  margin-top: 8px;
+}
+.precision-bar label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+}
+.precision-bar input,
+.precision-bar select {
+  border: 1px solid var(--c-border);
+  border-radius: 6px;
+  padding: 5px 8px;
+  color: var(--c-text);
+  background: var(--c-surface);
+}
+.precision-bar input {
+  width: 132px;
+  font-variant-numeric: tabular-nums;
+  font-family: monospace;
+}
+.precision-bar span,
+.precision-bar small {
+  color: var(--c-muted);
+  font-size: 11px;
+}
+.precision-bar [role='alert'] {
+  color: var(--c-danger);
+  font-size: 12px;
+  margin-top: 6px;
+}

@@ -1,0 +1,207 @@
+.music-visualizer {
+  color-scheme: dark;
+  --visual-ink: #dae5fa;
+  overflow: hidden;
+  border: 1px solid #52658766;
+  border-radius: 20px;
+  background: #0c1424;
+  color: var(--visual-ink);
+  box-shadow:
+    0 20px 65px #03071233,
+    inset 0 1px #c6d8ff0a;
+}
+.music-visualizer-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  padding: 18px 22px;
+  border-bottom: 1px solid #b8c8e312;
+  background: linear-gradient(110deg, #152137, #10182b);
+}
+.music-visualizer-brand {
+  margin-right: auto;
+}
+.music-visualizer-eyebrow {
+  display: block;
+  color: #a5b7d7;
+  font-size: 9px;
+  font-weight: 600;
+  letter-spacing: 0.22em;
+}
+.music-visualizer-brand h2 {
+  margin: 5px 0 0;
+  color: #f1f5ff;
+  font-size: 17px;
+  font-weight: 600;
+  letter-spacing: -0.025em;
+}
+.music-visualizer-modes {
+  display: flex;
+  gap: 3px;
+  padding: 4px;
+  border: 1px solid #b2c7ee20;
+  border-radius: 10px;
+  background: #070e1c88;
+}
+.music-visualizer-modes button {
+  padding: 7px 12px;
+  border-radius: 7px;
+  color: #abbad2;
+  font-size: 11px;
+  cursor: pointer;
+}
+.music-visualizer-modes button[aria-selected='true'] {
+  background: #b8d7ff1c;
+  color: #eef6ff;
+  box-shadow: inset 0 0 0 1px #bed8ff18;
+}
+.music-visualizer-header select,
+.music-visualizer-header .ui-button {
+  min-height: 32px;
+  border-color: #a4badd30;
+  background: #132039;
+  color: #e6efff;
+  font-size: 11px;
+}
+.music-visualizer-header select {
+  border: 1px solid #a4badd30;
+  border-radius: 8px;
+  padding: 5px 8px;
+}
+.music-visualizer button:focus-visible,
+.music-visualizer select:focus-visible {
+  outline: 2px solid #65dfd4;
+  outline-offset: 3px;
+}
+.music-visualizer-stage {
+  position: relative;
+  height: 360px;
+}
+.music-visualizer.is-expanded .music-visualizer-stage {
+  height: 560px;
+}
+.music-visualizer-stage canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+.music-visualizer-track {
+  position: absolute;
+  z-index: 1;
+  top: 23px;
+  left: 25px;
+  right: 25px;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  overflow: hidden;
+  color: #c1d1eb;
+  font-size: 11px;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  pointer-events: none;
+}
+.music-visualizer-track > span:first-child {
+  width: 6px;
+  height: 6px;
+  flex-shrink: 0;
+  border-radius: 50%;
+  background: #62738d;
+}
+.music-visualizer-track > .is-live:first-child {
+  background: #6de8cd;
+  box-shadow: 0 0 14px #6de8cd99;
+}
+.music-visualizer-state {
+  margin-left: auto;
+  color: #a8bbd6;
+  font-size: 10px;
+}
+.music-visualizer-idle {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  align-items: center;
+  gap: 12px;
+  padding: 20px;
+  text-align: center;
+  pointer-events: none;
+}
+.music-visualizer-idle > span {
+  color: #d6e6fb;
+  font-size: clamp(16px, 2.3vw, 28px);
+  letter-spacing: 0.19em;
+  font-weight: 300;
+}
+.music-visualizer-idle p {
+  color: #a5b7d2;
+  font-size: 11px;
+}
+.music-visualizer-scale {
+  position: absolute;
+  left: 5%;
+  right: 5%;
+  bottom: 15px;
+  display: flex;
+  justify-content: space-between;
+  color: #9aacc9;
+  font-family: ui-monospace, monospace;
+  font-size: 9px;
+  pointer-events: none;
+}
+.music-visualizer-footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  justify-content: space-between;
+  padding: 12px 22px;
+  border-top: 1px solid #abc2ed18;
+  color: #a8bad4;
+  font-size: 10px;
+}
+.music-visualizer-footer > div {
+  display: flex;
+  align-items: center;
+  gap: 15px;
+  font-family: ui-monospace, monospace;
+}
+.music-visualizer-footer meter {
+  width: 85px;
+  height: 8px;
+  accent-color: #6de8cd;
+}
+.music-visualizer-footer output {
+  min-width: 68px;
+  text-align: right;
+}
+@media (max-width: 720px) {
+  .music-visualizer-header {
+    gap: 8px;
+    padding: 14px;
+  }
+  .music-visualizer-brand {
+    width: 100%;
+  }
+  .music-visualizer-stage {
+    height: 310px;
+  }
+  .music-visualizer.is-expanded .music-visualizer-stage {
+    height: 450px;
+  }
+  .music-visualizer-footer {
+    padding: 12px 14px;
+  }
+}
+
+.music-visualizer-track-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.music-visualizer-state {
+  flex-shrink: 0;
+}

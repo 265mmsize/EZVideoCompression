@@ -26,6 +26,7 @@ export function MediaGrid({
   total,
   selectedIds,
   onSelect,
+  onActivate,
   onNeedMore,
   view,
 }: {
@@ -33,6 +34,7 @@ export function MediaGrid({
   total: number;
   selectedIds: Set<string>;
   onSelect: (id: string, multi: boolean) => void;
+  onActivate?: (id: string) => void;
   onNeedMore: () => void;
   view: 'grid' | 'list';
 }): ReactNode {
@@ -99,14 +101,24 @@ export function MediaGrid({
                 height: CARD_H,
               }}
             >
-              <MediaCard item={item} selected={selectedIds.has(item.id)} onSelect={onSelect} />
+              <MediaCard
+                item={item}
+                selected={selectedIds.has(item.id)}
+                onSelect={onSelect}
+                onActivate={onActivate}
+              />
             </div>
           ) : (
             <div
               key={item.id}
               style={{ position: 'absolute', top: row * rowH, left: 0, right: 0, height: rowH }}
             >
-              <MediaRow item={item} selected={selectedIds.has(item.id)} onSelect={onSelect} />
+              <MediaRow
+                item={item}
+                selected={selectedIds.has(item.id)}
+                onSelect={onSelect}
+                onActivate={onActivate}
+              />
             </div>
           ),
         )}
@@ -135,10 +147,12 @@ export function MediaCard({
   item,
   selected,
   onSelect,
+  onActivate,
 }: {
   item: LibraryItem;
   selected: boolean;
   onSelect: (id: string, multi: boolean) => void;
+  onActivate?: (id: string) => void;
 }): ReactNode {
   const thumb = useThumb(item);
   const [scrub, setScrub] = useState<{ urls: string[]; timesSec: number[] } | null>(
@@ -170,6 +184,11 @@ export function MediaCard({
       tabIndex={0}
       onClick={(e) => onSelect(item.id, e.ctrlKey || e.metaKey || e.shiftKey)}
       onKeyDown={(e) => {
+        if (e.key === 'Enter' && onActivate && !e.ctrlKey && !e.metaKey && !e.shiftKey) {
+          e.preventDefault();
+          onActivate(item.id);
+          return;
+        }
         if (e.key === 'Enter' || e.key === ' ') {
           e.preventDefault();
           onSelect(item.id, e.ctrlKey || e.metaKey);
@@ -231,10 +250,12 @@ function MediaRow({
   item,
   selected,
   onSelect,
+  onActivate,
 }: {
   item: LibraryItem;
   selected: boolean;
   onSelect: (id: string, multi: boolean) => void;
+  onActivate?: (id: string) => void;
 }): ReactNode {
   return (
     <div
@@ -244,6 +265,11 @@ function MediaRow({
       tabIndex={0}
       onClick={(e) => onSelect(item.id, e.ctrlKey || e.metaKey || e.shiftKey)}
       onKeyDown={(e) => {
+        if (e.key === 'Enter' && onActivate && !e.ctrlKey && !e.metaKey && !e.shiftKey) {
+          e.preventDefault();
+          onActivate(item.id);
+          return;
+        }
         if (e.key === 'Enter' || e.key === ' ') {
           e.preventDefault();
           onSelect(item.id, e.ctrlKey || e.metaKey);

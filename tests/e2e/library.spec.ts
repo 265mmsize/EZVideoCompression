@@ -28,13 +28,17 @@ test.beforeAll(async () => {
   fs.copyFileSync(fixtures['hevc_10bit.mkv'], path.join(libDir, '하위', 'hevc 영상.mkv'));
   fs.copyFileSync(fixtures['no_audio.mp4'], path.join(libDir, '무음.mp4'));
 
+  const packaged = process.env['VIDEOSLIM_PACKAGED_EXE'];
+  const env = { ...process.env, NODE_ENV: 'test' };
+  delete (env as NodeJS.ProcessEnv)['ELECTRON_RUN_AS_NODE'];
   app = await electron.launch({
+    ...(packaged ? { executablePath: packaged } : {}),
     args: [
-      path.join(__dirname, '../../out/main/index.js'),
+      ...(packaged ? [] : [path.join(__dirname, '../../out/main/index.js')]),
       `--user-data-dir=${path.join(workDir, 'userData')}`,
       '--no-sandbox',
     ],
-    env: { ...process.env, NODE_ENV: 'test' },
+    env,
     timeout: 60_000,
   });
   page = await app.firstWindow();
@@ -51,6 +55,7 @@ test.afterAll(async () => {
 
 test('폴더를 등록하면 인덱싱 후 썸네일 그리드에 항목이 보인다', async () => {
   await page.getByRole('button', { name: '라이브러리' }).click();
+  await page.getByRole('button', { name: '파일 관리', exact: true }).click();
   // 기본값은 하위 폴더 미포함이므로 명시적으로 켠다
   await page.getByRole('checkbox', { name: '하위 폴더 포함' }).check();
   await page.getByRole('button', { name: '폴더 등록' }).click();
@@ -90,6 +95,10 @@ test('항목을 선택하면 상세 패널에서 직접 재생되고 평점을 �
   await detail.getByRole('radio', { name: '4점' }).click();
   await expect(detail.getByText('4점')).toBeVisible();
   await expect(grid.getByRole('option', { name: /여행 영상/ }).getByLabel('평점 4')).toBeVisible();
+  if (process.env['VIDEOSLIM_CAPTURE_DESIGN']) {
+    fs.mkdirSync(path.resolve('scratchpad/design-review'), { recursive: true });
+    await page.screenshot({ path: path.resolve('scratchpad/design-review/library-populated.png') });
+  }
 });
 
 test('HEVC 항목은 프레임 보기로 열리고, 대기열 추가는 작업 목록에 반영된다', async () => {
@@ -138,6 +147,7 @@ test('음향 이퀄라이저와 화면 효과가 재생 화면에 적용되고 �
   const video = detail.locator('video');
   await expect(video).toHaveAttribute('src', /^vslim-media:\/\/file\//, { timeout: 30_000 });
   const fx = detail.getByRole('region', { name: '음향과 화면 효과' });
+  await detail.locator('summary').filter({ hasText: '음향과 화면 효과' }).click();
   // 화면 효과는 CSS 필터로 재생 화면에 바로 적용된다
   await fx.getByRole('combobox', { name: '화면 효과' }).selectOption('sepia');
   await expect

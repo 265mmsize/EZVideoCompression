@@ -101,10 +101,16 @@ export class ThumbnailService {
   }
 
   /** 정확한 시점의 프레임 (최대 1280px). 0.1초 단위로 캐시한다. */
-  frame(info: MediaFileInfo, timeSec: number): Promise<string> {
-    const t = Math.max(0, Math.round(timeSec * 10) / 10);
-    const key = cacheKeyFor(info, `frame-${t.toFixed(1)}`);
-    return this.cached(key, (out) => this.extract(info.path, t, FRAME_MAX_WIDTH, 3, out, true));
+  frame(info: MediaFileInfo, timeSec: number, precise = false): Promise<string> {
+    const scale = precise ? 1_000_000 : 10;
+    const t = Math.max(0, Math.round(timeSec * scale) / scale);
+    const key = cacheKeyFor(
+      info,
+      `frame-${precise ? 'precise-' : ''}${t.toFixed(precise ? 6 : 1)}`,
+    );
+    return this.cached(key, (out) =>
+      this.extract(info.path, t, FRAME_MAX_WIDTH, 3, out, true, precise),
+    );
   }
 
   /** 브라우저가 디코딩하지 못하는 이미지(TIFF 등)의 표시용 JPEG */
@@ -185,10 +191,11 @@ export class ThumbnailService {
     quality: number,
     out: string,
     isVideo: boolean,
+    precise = false,
   ): Promise<void> {
     const tools = this.deps.tools();
     const args = ['-hide_banner', '-loglevel', 'error', '-nostdin', '-y'];
-    if (seekSec !== null) args.push('-ss', seekSec.toFixed(3));
+    if (seekSec !== null) args.push('-ss', seekSec.toFixed(precise ? 6 : 3));
     args.push('-i', input, '-map', '0:v:0', '-frames:v', '1');
     args.push('-vf', `scale='min(${String(maxWidth)},iw)':-2`);
     // 10비트·4:4:4 등은 JPEG 가 받는 yuvj420p 로 맞춘다
@@ -196,7 +203,7 @@ export class ThumbnailService {
     const res = await this.deps.proc.run(tools.ffmpeg, args, { timeoutMs: CALL_TIMEOUT_MS });
     if (res.exitCode !== 0 || !fs.existsSync(out)) {
       // 영상 끝 근처 시점은 프레임이 없을 수 있다: 시점 없이 첫 프레임으로 한 번 더 시도한다
-      if (isVideo && seekSec !== null && seekSec > 0) {
+      if (!precise && isVideo && seekSec !== null && seekSec > 0) {
         const retry = await this.deps.proc.run(
           tools.ffmpeg,
           args.filter((a, i, arr) => !(a === '-ss' || (i > 0 && arr[i - 1] === '-ss'))),

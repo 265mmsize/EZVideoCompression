@@ -1,0 +1,26 @@
+name: NextPlayer Windows
+on:
+  push:
+    paths: ['NextPlayer/**', '.github/workflows/nextplayer-windows.yml']
+  pull_request:
+    paths: ['NextPlayer/**', '.github/workflows/nextplayer-windows.yml']
+jobs:
+  player:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: NextPlayer/global.json
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: node scripts/fetch-ffmpeg-win.mjs
+      - run: ./NextPlayer/scripts/build.ps1
+        shell: pwsh
+      - run: ./NextPlayer/scripts/test.ps1 -SkipUI
+        shell: pwsh
+        env:
+          NEXTPLAYER_SKIP_AUDIO_DEVICE_TEST: '1'
+      # UI Automation and real default audio output need an interactive desktop/audio endpoint.
+      # The PCM callback tests still run. Run the full suite on a Windows workstation.

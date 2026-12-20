@@ -293,7 +293,7 @@ describe('무손실 합치기', () => {
             x: 'center',
             y: 'bottom',
             fontSize: 40,
-            color: '#fff',
+            color: '#ffffff',
             boxed: false,
             startSec: 0,
             endSec: null,

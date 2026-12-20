@@ -1,3 +1,5 @@
+import { annotationsSchema } from '../../../shared/imageAnnotations';
+import type { AnnotationRender } from './AnnotationRenderer';
 /**
  * 이미지 편집: 자르기·회전·뒤집기·미세 회전·크기 조정·화질 보정을 FFmpeg 필터 체인으로 적용한다.
  *
@@ -23,7 +25,6 @@ import { AppError } from '../AppError';
 import type { FFmpegProcessService } from '../FFmpegProcessService';
 import {
   finalizeFile,
-  isSamePath,
   removeAppTempFile,
   resolveFinalPath,
   tempOutputPath,
@@ -109,6 +110,7 @@ interface ImageCropLike {
 export function isIdentity(ops: ImageEditOps): boolean {
   const e = ops.enhance;
   return (
+    !ops.annotations?.length &&
     ops.crop === null &&
     ops.rotate === 0 &&
     !ops.flipH &&
@@ -185,6 +187,8 @@ export const FORMAT_EXT: Readonly<Record<ConcreteFormat, string>> = {
   jpeg: 'jpg',
   png: 'png',
   webp: 'webp',
+  bmp: 'bmp',
+  gif: 'gif',
 };
 
 /** 저장 형식별 인코더 인자. JPEG 는 90 이상이면 4:4:4 로 색 해상도를 유지한다. */
@@ -196,6 +200,10 @@ export function formatArgs(format: ConcreteFormat, quality: number, hasAlpha: bo
       const qv = Math.round(31 - ((q - 1) / 99) * 29);
       return ['-c:v', 'mjpeg', '-q:v', String(qv), '-pix_fmt', q >= 90 ? 'yuvj444p' : 'yuvj420p'];
     }
+    case 'bmp':
+      return ['-c:v', 'bmp', '-pix_fmt', 'bgr24'];
+    case 'gif':
+      return ['-c:v', 'gif', '-pix_fmt', 'rgb8'];
     case 'png':
       return ['-c:v', 'png', '-pix_fmt', hasAlpha ? 'rgba' : 'rgb24', '-compression_level', '6'];
     case 'webp':
@@ -213,6 +221,9 @@ export function formatArgs(format: ConcreteFormat, quality: number, hasAlpha: bo
 }
 
 export interface ImageEditDeps {
+  renderAnnotations?: AnnotationRender;
+  canAccess?: () => boolean;
+  accessVersion?: () => number;
   proc: FFmpegProcessService;
   probe: MediaProbeService;
   tools: () => ToolPaths;
@@ -285,7 +296,10 @@ export class ImageEditService {
   }
 
   async open(filePath: string): Promise<ImageInfo> {
+    const request = this.requestLease();
+    request();
     const probe = await this.deps.probe.probe(filePath);
+    request();
     const v = probe.streams.find((s) => s.kind === 'video');
     if (!v || v.width === null || v.height === null) {
       throw new AppError('UNSUPPORTED_INPUT', '이미지 스트림을 찾을 수 없습니다');
@@ -305,6 +319,7 @@ export class ImageEditService {
         mtimeMs: probe.mtimeMs,
         durationSec: null,
       });
+      request();
       url = this.deps.tokens.issue(key, file, 'image/jpeg');
     }
     return {
@@ -322,141 +337,251 @@ export class ImageEditService {
     };
   }
 
-  /** 편집 미리보기. 결과 해상도는 저장 기준이고 이미지는 maxWidth 이하 축소본이다 */
+  private generation = 0;
+  private readonly exports = new Set<AbortController>();
+  cancel(): void {
+    this.generation++;
+    for (const c of this.inflight.values()) c.abort();
+    for (const c of this.exports) c.abort();
+  }
+  private requestLease(signal?: AbortSignal): () => void {
+    const version = this.deps.accessVersion?.(),
+      generation = this.generation;
+    return () => {
+      if (signal?.aborted || generation !== this.generation) throw new AppError('CANCELLED');
+      if (this.deps.canAccess?.() === false || version !== this.deps.accessVersion?.())
+        throw new AppError('AUTH_REQUIRED');
+    };
+  }
+  private lease(info: ImageInfo, signal: AbortSignal): () => void {
+    const version = this.deps.accessVersion?.(),
+      generation = this.generation;
+    return () => {
+      if (signal.aborted || generation !== this.generation) throw new AppError('CANCELLED');
+      if (
+        this.deps.canAccess &&
+        (!this.deps.canAccess() || version !== this.deps.accessVersion?.())
+      )
+        throw new AppError('AUTH_REQUIRED');
+      const now = fs.statSync(info.path);
+      if (now.size !== info.sizeBytes || Math.floor(now.mtimeMs) !== Math.floor(info.mtimeMs))
+        throw new AppError('INPUT_CHANGED');
+    };
+  }
+  private async annotatedSource(
+    info: ImageInfo,
+    ops: ImageEditOps,
+    signal: AbortSignal,
+    check: () => void,
+  ): Promise<{ path: string; dispose: () => void }> {
+    const annotations = annotationsSchema.parse(ops.annotations ?? []);
+    if (!annotations.length) return { path: info.path, dispose: () => {} };
+    const mosaicPixels = annotations
+      .filter((a) => a.kind === 'mosaic')
+      .reduce((n, a) => n + a.width * a.height * info.width * info.height, 0);
+    if (info.width * info.height > 32_000_000 || mosaicPixels > 128_000_000)
+      throw new AppError('INVALID_REQUEST', '주석 이미지 또는 모자이크 처리 범위가 너무 큽니다.');
+    if (!this.deps.renderAnnotations)
+      throw new AppError('UNSUPPORTED_INPUT', '주석 렌더러가 없습니다.');
+    const id = randomUUID(),
+      base = path.join(this.deps.previewDir, id + '.vslim-tmp-source.png'),
+      out = path.join(this.deps.previewDir, id + '.vslim-tmp-annotation.png');
+    const dispose = () => {
+      removeAppTempFile(base);
+      removeAppTempFile(out);
+    };
+    try {
+      check();
+      const result = await this.deps.proc.run(
+        this.deps.tools().ffmpeg,
+        [
+          ...COMMON_IN,
+          '-protocol_whitelist',
+          'file,pipe',
+          '-i',
+          info.path,
+          '-frames:v',
+          '1',
+          '-c:v',
+          'png',
+          '-pix_fmt',
+          'rgba',
+          '-update',
+          '1',
+          base,
+        ],
+        { signal, timeoutMs: CALL_TIMEOUT_MS },
+      );
+      check();
+      if (result.exitCode !== 0) throw new AppError('IMAGE_EDIT_FAILED');
+      await this.deps.renderAnnotations(
+        base,
+        out,
+        annotations,
+        info.width,
+        info.height,
+        info.width,
+        signal,
+      );
+      check();
+      return { path: out, dispose };
+    } catch (error) {
+      dispose();
+      throw error;
+    }
+  }
+  /** Annotations are painted on source pixels before geometry, so crop/rotation affects them too. */
   async preview(filePath: string, ops: ImageEditOps, maxWidth: number): Promise<ImagePreview> {
+    const request = this.requestLease();
+    request();
     const info = await this.open(filePath);
-    const src = { width: info.width, height: info.height };
-    const full = predictOutputSize(src, ops);
-    const scale = Math.min(1, maxWidth / full.width);
-    const pw = Math.max(1, Math.round(full.width * scale));
-    const ph = Math.max(1, Math.round(full.height * scale));
-
+    request();
+    const src = { width: info.width, height: info.height },
+      full = predictOutputSize(src, ops),
+      scale = Math.min(1, maxWidth / full.width),
+      pw = Math.max(1, Math.round(full.width * scale)),
+      ph = Math.max(1, Math.round(full.height * scale));
     this.inflight.get(filePath)?.abort();
     const controller = new AbortController();
     this.inflight.set(filePath, controller);
-
-    const out = path.join(this.deps.previewDir, `${randomUUID()}.jpg`);
-    const chain = [...buildImageFilterChain(src, ops), `scale=${String(pw)}:${String(ph)}`];
-    const tools = this.deps.tools();
-    const res = await this.deps.proc.run(
-      tools.ffmpeg,
-      [
-        ...COMMON_IN,
-        '-i',
-        filePath,
-        '-map',
-        '0:v:0',
-        '-frames:v',
-        '1',
-        '-vf',
-        chain.join(','),
-        '-pix_fmt',
-        'yuvj420p',
-        '-q:v',
-        '3',
+    const check = this.lease(info, controller.signal);
+    const out = path.join(this.deps.previewDir, randomUUID() + '.png');
+    let source: { path: string; dispose: () => void } | null = null;
+    try {
+      source = await this.annotatedSource(info, ops, controller.signal, check);
+      const filters = [...buildImageFilterChain(src, ops), `scale=${pw}:${ph}`];
+      const result = await this.deps.proc.run(
+        this.deps.tools().ffmpeg,
+        [
+          ...COMMON_IN,
+          '-protocol_whitelist',
+          'file,pipe',
+          '-i',
+          source.path,
+          '-frames:v',
+          '1',
+          '-vf',
+          filters.join(','),
+          '-c:v',
+          'png',
+          '-pix_fmt',
+          'rgba',
+          '-update',
+          '1',
+          out,
+        ],
+        { signal: controller.signal, timeoutMs: CALL_TIMEOUT_MS },
+      );
+      check();
+      if (result.exitCode !== 0 || !fs.existsSync(out)) throw new AppError('IMAGE_EDIT_FAILED');
+      this.trimPreviews();
+      return {
+        url: this.deps.tokens.issue('edit:preview:' + path.basename(out), out, 'image/png'),
+        width: full.width,
+        height: full.height,
+        previewWidth: pw,
+        previewHeight: ph,
+      };
+    } catch (error) {
+      fs.rmSync(out, { force: true });
+      throw error;
+    } finally {
+      source?.dispose();
+      if (this.inflight.get(filePath) === controller) this.inflight.delete(filePath);
+    }
+  }
+  async exportImage(
+    req: ImageExportRequest,
+    internal?: { signal?: AbortSignal; index?: boolean },
+  ): Promise<ImageExportResult> {
+    const request = this.requestLease(internal?.signal);
+    request();
+    const info = await this.open(req.path);
+    request();
+    const expected = predictOutputSize(info, req.ops),
+      format = resolveFormat(req.format, info.codec),
+      ext = FORMAT_EXT[format];
+    const dir =
+        req.target.kind === 'suffix' ? path.dirname(req.path) : path.dirname(req.target.path),
+      name =
+        req.target.kind === 'suffix'
+          ? path.parse(req.path).name + req.target.suffix
+          : path.parse(req.target.path).name;
+    if (!fs.existsSync(dir))
+      throw new AppError('INVALID_REQUEST', '저장할 폴더를 찾을 수 없습니다.');
+    const temp = tempOutputPath(dir, name, randomUUID(), ext),
+      controller = new AbortController(),
+      check = this.lease(info, controller.signal);
+    const abort = () => controller.abort();
+    internal?.signal?.addEventListener('abort', abort, { once: true });
+    if (internal?.signal?.aborted) controller.abort();
+    this.exports.add(controller);
+    let source: { path: string; dispose: () => void } | null = null;
+    try {
+      check();
+      source = await this.annotatedSource(info, req.ops, controller.signal, check);
+      const filters = buildImageFilterChain(info, req.ops),
+        args = [
+          ...COMMON_IN,
+          '-protocol_whitelist',
+          'file,pipe',
+          '-i',
+          source.path,
+          '-frames:v',
+          '1',
+        ];
+      if (filters.length) args.push('-vf', filters.join(','));
+      args.push(
+        ...formatArgs(format, req.quality, info.hasAlpha),
         '-update',
         '1',
         '-f',
         'image2',
-        out,
-      ],
-      { timeoutMs: CALL_TIMEOUT_MS, signal: controller.signal },
-    );
-    if (this.inflight.get(filePath) === controller) this.inflight.delete(filePath);
-    if (controller.signal.aborted) {
-      fs.rmSync(out, { force: true });
-      throw new AppError('CANCELLED', '새 미리보기 요청으로 대체되었습니다');
-    }
-    if (res.exitCode !== 0 || !fs.existsSync(out)) {
-      fs.rmSync(out, { force: true });
-      throw new AppError('IMAGE_EDIT_FAILED', res.stderrTail.slice(-3).join('\n'));
-    }
-    this.trimPreviews();
-    return {
-      url: this.deps.tokens.issue(`edit:preview:${path.basename(out)}`, out, 'image/jpeg'),
-      width: full.width,
-      height: full.height,
-      previewWidth: pw,
-      previewHeight: ph,
-    };
-  }
-
-  /** 전체 크기 저장. 임시 파일 → ffprobe 검증 → 새 이름으로 확정 */
-  async exportImage(req: ImageExportRequest): Promise<ImageExportResult> {
-    const info = await this.open(req.path);
-    const src = { width: info.width, height: info.height };
-    const format = resolveFormat(req.format, info.codec);
-    const ext = FORMAT_EXT[format];
-    const expected = predictOutputSize(src, req.ops);
-    const notes: string[] = ['EXIF 등 원본 메타데이터는 결과에 복사되지 않습니다.'];
-    if (info.hasAlpha && format === 'jpeg')
-      notes.push('JPEG 는 투명도를 지원하지 않아 알파 채널이 제거됩니다.');
-    if (isIdentity(req.ops) && format === resolveFormat('keep', info.codec)) {
-      notes.push('편집 내용이 없어 원본을 다시 인코딩한 결과입니다.');
-    }
-
-    let outDir: string;
-    let baseName: string;
-    if (req.target.kind === 'suffix') {
-      outDir = path.dirname(req.path);
-      baseName = path.parse(req.path).name + req.target.suffix;
-    } else {
-      outDir = path.dirname(req.target.path);
-      baseName = path.parse(req.target.path).name;
-    }
-    if (!fs.existsSync(outDir)) throw new AppError('INVALID_REQUEST', `폴더가 없습니다: ${outDir}`);
-
-    const id = randomUUID();
-    const temp = tempOutputPath(outDir, baseName, id, ext);
-    if (isSamePath(temp, req.path))
-      throw new AppError('OUTPUT_PATH_CONFLICT', '임시 경로가 원본과 같습니다');
-    const chain = buildImageFilterChain(src, req.ops);
-    const tools = this.deps.tools();
-    const args = [...COMMON_IN, '-i', req.path, '-map', '0:v:0', '-frames:v', '1'];
-    if (chain.length > 0) args.push('-vf', chain.join(','));
-    args.push(
-      ...formatArgs(format, req.quality, info.hasAlpha),
-      '-update',
-      '1',
-      '-f',
-      'image2',
-      temp,
-    );
-    try {
-      const res = await this.deps.proc.run(tools.ffmpeg, args, { timeoutMs: CALL_TIMEOUT_MS });
-      if (res.exitCode !== 0 || !fs.existsSync(temp)) {
-        throw new AppError('IMAGE_EDIT_FAILED', res.stderrTail.slice(-3).join('\n'));
+        temp,
+      );
+      const result = await this.deps.proc.run(this.deps.tools().ffmpeg, args, {
+        signal: controller.signal,
+        timeoutMs: CALL_TIMEOUT_MS,
+      });
+      check();
+      if (result.exitCode !== 0 || !fs.existsSync(temp))
+        throw new AppError('IMAGE_EDIT_FAILED', result.stderrTail.slice(-3).join('\n'));
+      const output = await this.deps.probe.probe(temp),
+        stream = output.streams.find((s) => s.kind === 'video');
+      check();
+      if (stream?.width !== expected.width || stream.height !== expected.height)
+        throw new AppError('VALIDATION_FAILED');
+      const finalPath = resolveFinalPath(dir, name, ext, req.path);
+      await finalizeFile(temp, finalPath);
+      try {
+        check();
+      } catch (error) {
+        await fs.promises.unlink(finalPath).catch(() => {});
+        throw error;
       }
-      // 검증: 결과를 다시 읽어 해상도가 계산값과 같은지 확인한다
-      const outProbe = await this.deps.probe.probe(temp);
-      const ov = outProbe.streams.find((s) => s.kind === 'video');
-      if (!ov || ov.width !== expected.width || ov.height !== expected.height) {
-        throw new AppError(
-          'VALIDATION_FAILED',
-          `결과 해상도 ${String(ov?.width)}×${String(ov?.height)}, 기대 ${String(expected.width)}×${String(expected.height)}`,
-        );
-      }
-      const finalPath = resolveFinalPath(outDir, baseName, ext, req.path);
-      finalizeFile(temp, finalPath);
-      const sizeBytes = fs.statSync(finalPath).size;
       let libraryItemId: string | null = null;
       try {
-        libraryItemId = await this.deps.indexFile(finalPath);
-      } catch (err) {
-        this.deps.logger.warn('indexing edited image failed', { finalPath, err: String(err) });
+        if (internal?.index !== false) libraryItemId = await this.deps.indexFile(finalPath);
+      } catch {
+        /* Export remains valid if optional indexing fails. */
       }
-      this.deps.logger.info('image exported', { source: req.path, finalPath, format, sizeBytes });
+      const notes = ['EXIF 등 원본 메타데이터는 결과에 복사되지 않습니다.'];
+      if (info.hasAlpha && ['jpeg', 'bmp', 'gif'].includes(format))
+        notes.push('이 출력 형식은 투명도(알파) 또는 색상 수에 제한이 있습니다.');
       return {
         outputPath: finalPath,
         width: expected.width,
         height: expected.height,
-        sizeBytes,
+        sizeBytes: fs.statSync(finalPath).size,
         format,
         libraryItemId,
         notes,
       };
     } finally {
+      source?.dispose();
       removeAppTempFile(temp);
+      internal?.signal?.removeEventListener('abort', abort);
+      this.exports.delete(controller);
     }
   }
 
@@ -465,7 +590,7 @@ export class ImageEditService {
     try {
       const files = fs
         .readdirSync(this.deps.previewDir)
-        .filter((n) => n.endsWith('.jpg'))
+        .filter((n) => n.endsWith('.jpg') || n.endsWith('.png'))
         .map((n) => {
           const p = path.join(this.deps.previewDir, n);
           return { p, t: fs.statSync(p).mtimeMs };
@@ -478,6 +603,7 @@ export class ImageEditService {
   }
 
   clear(): void {
+    this.cancel();
     for (const c of this.inflight.values()) c.abort();
     this.inflight.clear();
     fs.rmSync(this.deps.previewDir, { recursive: true, force: true });

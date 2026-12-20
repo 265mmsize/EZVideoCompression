@@ -91,20 +91,35 @@ function upsertJob(job: JobView): void {
   set({ jobs });
 }
 
-export async function initStore(): Promise<void> {
-  // 초기 조회가 끝나기 전에 도착하는 이벤트를 놓치지 않도록 구독을 먼저 건다. 목록 조회 결과가 최종 기준이다.
-  subscribe('job:changed', (job) => {
-    upsertJob(job);
-    // 대기열 위치가 바뀌었을 수 있으므로 가벼운 전체 갱신을 예약한다
-    if (job.status === 'queued' || job.status === 'ready') scheduleRefresh();
+let initialization: Promise<void> | null = null;
+let eventsInstalled = false;
+
+/** StrictMode and shell remounts share one bootstrap and one set of IPC subscriptions. */
+export function initStore(): Promise<void> {
+  initialization ??= initializeStore().catch((error: unknown) => {
+    initialization = null;
+    throw error;
   });
-  subscribe('job:removed', ({ id }) => set({ jobs: state.jobs.filter((j) => j.id !== id) }));
-  subscribe('queue:changed', (queue) => set({ queue }));
-  subscribe('tools:changed', (tools) => set({ tools }));
-  subscribe('library:indexing', (indexing) => set({ indexing }));
-  subscribe('library:preview.progress', (p) =>
-    set({ previews: { ...state.previews, [p.previewId]: p } }),
-  );
+  return initialization;
+}
+
+async function initializeStore(): Promise<void> {
+  // 초기 조회가 끝나기 전에 도착하는 이벤트를 놓치지 않도록 구독을 먼저 건다. 목록 조회 결과가 최종 기준이다.
+  if (!eventsInstalled) {
+    eventsInstalled = true;
+    subscribe('job:changed', (job) => {
+      upsertJob(job);
+      // 대기열 위치가 바뀌었을 수 있으므로 가벼운 전체 갱신을 예약한다
+      if (job.status === 'queued' || job.status === 'ready') scheduleRefresh();
+    });
+    subscribe('job:removed', ({ id }) => set({ jobs: state.jobs.filter((j) => j.id !== id) }));
+    subscribe('queue:changed', (queue) => set({ queue }));
+    subscribe('tools:changed', (tools) => set({ tools }));
+    subscribe('library:indexing', (indexing) => set({ indexing }));
+    subscribe('library:preview.progress', (p) =>
+      set({ previews: { ...state.previews, [p.previewId]: p } }),
+    );
+  }
 
   const [settings, tools, queue, jobs, indexing] = await Promise.all([
     call('settings:get'),

@@ -1,3 +1,8 @@
+import { resolveLibraryLocation, parentLibraryLocation } from '../features/browser/libraryLocation';
+import { LibraryFolderTree } from '../features/browser/LibraryFolderTree';
+import { useBrowserLocation, useBrowserAddress } from '../features/browser/useBrowserLocation';
+import { BrowserNavigation, BrowserTools } from '../features/browser/FileBrowser';
+import { useBrowserState } from '../features/browser/BrowserSessionContext';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type {
   DuplicateGroup,
@@ -11,6 +16,7 @@ import { MEDIA_LABELS } from '../../shared/types/domain';
 import { useAppStore } from '../hooks/useAppStore';
 import { formatBytes, formatDuration } from '../format';
 import { Button, ProgressBar } from '../components/ui';
+import { Icon } from '../design-system/Icon';
 import { MediaGrid, invalidateThumbCaches } from './MediaGrid';
 import { MediaDetail } from './MediaDetail';
 import {
@@ -44,19 +50,32 @@ export function LibraryPage({
   onCompare,
   onEdit,
   onViewer,
+  onPlay,
 }: {
   onCompare: (jobId: string) => void;
   onEdit: (path: string) => void;
   onViewer: (ids: string[], startId: string) => void;
+  onPlay: (id: string, items: { id: string; fileName: string }[]) => void;
 }): ReactNode {
   const { indexing, settings } = useAppStore();
   const [roots, setRoots] = useState<LibraryRoot[]>([]);
   const [trees, setTrees] = useState<Record<string, LibraryTreeNode>>({});
-  const [query, setQuery] = useState<LibraryQuery>(DEFAULT_QUERY);
+  const [storedQuery, setQuery] = useBrowserState<LibraryQuery>('library:query', DEFAULT_QUERY);
+  const navigation = useBrowserLocation<{ rootId: string | null; dir: string | null }>(
+    'library:location',
+    { rootId: storedQuery.rootId, dir: storedQuery.dir },
+  );
+  const query = useMemo(
+    () => ({ ...storedQuery, ...navigation.location }),
+    [storedQuery, navigation.location],
+  );
+  const currentPath = query.dir ?? roots.find((root) => root.id === query.rootId)?.path ?? '';
+  const [navigationError, setNavigationError] = useState('');
+  const [address, setAddress] = useBrowserAddress(currentPath);
   const [items, setItems] = useState<LibraryItem[]>([]);
   const [total, setTotal] = useState(0);
-  const [selected, setSelected] = useState<Set<string>>(new Set());
-  const [view, setView] = useState<'grid' | 'list'>('grid');
+  const [selected, setSelected] = useBrowserState<Set<string>>('library:selected', new Set());
+  const [view, setView] = useBrowserState<'grid' | 'list'>('library:view', 'grid');
   const [tags, setTags] = useState<{ name: string; count: number }[]>([]);
   const [dupes, setDupes] = useState<DuplicateGroup[] | null>(null);
   const [includeSub, setIncludeSub] = useState<boolean>(settings?.includeSubfoldersDefault ?? true);
@@ -87,6 +106,8 @@ export function LibraryPage({
     window.addEventListener('mouseup', up);
   };
   const loadingRef = useRef(false);
+  const loadGeneration = useRef(0);
+  const priorQuery = useRef(query);
   const wasIndexing = useRef(false);
 
   const loadRoots = useCallback(async () => {
@@ -104,16 +125,16 @@ export function LibraryPage({
   }, []);
 
   const load = useCallback(async (q: LibraryQuery, append: boolean) => {
-    if (loadingRef.current) return;
+    if (append && loadingRef.current) return;
+    const generation = ++loadGeneration.current;
     loadingRef.current = true;
     try {
       const res = await libraryApi.query(q);
-      if (!res) return;
+      if (!res || generation !== loadGeneration.current) return;
       setTotal(res.total);
       setItems((prev) => (append ? [...prev, ...res.items] : res.items));
-      if (!append) setSelected(new Set());
     } finally {
-      loadingRef.current = false;
+      if (generation === loadGeneration.current) loadingRef.current = false;
     }
   }, []);
 
@@ -123,8 +144,10 @@ export function LibraryPage({
   }, [loadRoots]);
 
   useEffect(() => {
+    if (priorQuery.current !== query) setSelected(new Set());
+    priorQuery.current = query;
     void load({ ...query, offset: 0 }, false);
-  }, [query, load]);
+  }, [query, load, setSelected]);
 
   // 인덱싱이 끝나면 목록·트리를 새로 읽는다
   useEffect(() => {
@@ -172,6 +195,14 @@ export function LibraryPage({
     if (!ids.includes(startId)) return;
     onViewer(ids, startId);
   };
+  const openPlayer = (id: string): void => {
+    const videos = items.filter((item) => item.kind === 'video' && !item.missing);
+    if (videos.some((item) => item.id === id))
+      onPlay(
+        id,
+        videos.map(({ id, fileName }) => ({ id, fileName })),
+      );
+  };
   // Ctrl+M: 선택한 이미지를 킹뷰로 연다
   useEffect(() => {
     const onKey = (e: KeyboardEvent): void => {
@@ -218,6 +249,7 @@ export function LibraryPage({
     )
       return;
     await libraryApi.removeRoot(id);
+    if (query.rootId === id) navigation.navigate({ rootId: null, dir: null });
     await loadRoots();
     setQuery((q) => (q.rootId === id ? { ...q, rootId: null, dir: null } : { ...q }));
   };
@@ -228,14 +260,16 @@ export function LibraryPage({
   };
 
   return (
-    <div className="flex h-full gap-3 p-3">
+    <div data-file-browser className="flex h-full min-h-0 gap-4 p-4">
       {/* 왼쪽: 폴더 */}
       <nav
         aria-label="라이브러리 폴더"
-        className="flex w-[260px] shrink-0 flex-col gap-2 overflow-y-auto rounded-lg border border-[var(--c-border)] bg-[var(--c-surface)] p-2"
+        className="flex w-[200px] shrink-0 flex-col gap-3 overflow-y-auto border-r border-[var(--c-border)] pr-3"
       >
-        <div className="flex flex-wrap items-center gap-1">
+        <div className="px-2 text-xs font-medium text-[var(--c-muted)]">보관 폴더</div>
+        <div className="flex flex-col items-start gap-2">
           <Button variant="primary" onClick={() => void addRoot()}>
+            <Icon name="folder" size={16} />
             폴더 등록
           </Button>
           <label className="flex items-center gap-1 text-xs">
@@ -247,48 +281,33 @@ export function LibraryPage({
             하위 폴더 포함
           </label>
         </div>
-        <button
-          type="button"
-          onClick={() => setQuery((q) => ({ ...q, rootId: null, dir: null }))}
-          className={`rounded px-2 py-1 text-left text-sm ${query.rootId === null ? 'bg-[var(--c-surface-2)] font-semibold' : ''}`}
-        >
-          전체 ({roots.reduce((a, r) => a + r.itemCount, 0)})
-        </button>
-        {roots.map((root) => (
-          <div key={root.id} className="text-sm">
-            <div className="flex items-center gap-1">
-              <button
-                type="button"
-                onClick={() => setQuery((q) => ({ ...q, rootId: root.id, dir: null }))}
-                className={`min-w-0 flex-1 truncate rounded px-2 py-1 text-left ${query.rootId === root.id && query.dir === null ? 'bg-[var(--c-surface-2)] font-semibold' : ''}`}
-                title={root.path}
-              >
-                {trees[root.id]?.name ?? root.path} ({root.itemCount})
-              </button>
-              <Button
-                onClick={() => void libraryApi.reindex(root.id)}
-                aria-label={`${root.path} 다시 인덱싱`}
-                disabled={indexing.running}
-              >
-                ↻
-              </Button>
-              <Button
-                onClick={() => void removeRoot(root.id)}
-                aria-label={`${root.path} 등록 해제`}
-              >
-                ×
-              </Button>
-            </div>
-            {trees[root.id] && (
-              <TreeChildren
-                node={trees[root.id] as LibraryTreeNode}
-                depth={1}
-                current={query.dir}
-                onPick={(dir) => setQuery((q) => ({ ...q, rootId: root.id, dir }))}
-              />
-            )}
-          </div>
-        ))}
+        <LibraryFolderTree
+          roots={roots}
+          trees={trees}
+          rootId={query.rootId}
+          dir={query.dir}
+          onPick={(rootId, dir) => navigation.navigate({ rootId, dir })}
+          actions={(root) => (
+            <details className="px-2 text-xs text-[var(--c-muted)]">
+              <summary className="w-fit cursor-pointer py-1">폴더 관리</summary>
+              <div className="flex flex-col items-start py-1">
+                <Button
+                  onClick={() => void libraryApi.reindex(root.id)}
+                  aria-label={`${root.path} 다시 인덱싱`}
+                  disabled={indexing.running}
+                >
+                  <Icon name="history" size={14} /> 다시 인덱싱
+                </Button>
+                <Button
+                  onClick={() => void removeRoot(root.id)}
+                  aria-label={`${root.path} 등록 해제`}
+                >
+                  <Icon name="close" size={14} /> 등록 해제
+                </Button>
+              </div>
+            </details>
+          )}
+        />
         {indexing.running && (
           <div className="mt-auto space-y-1 text-xs">
             <ProgressBar
@@ -308,22 +327,59 @@ export function LibraryPage({
 
       {/* 가운데: 필터 + 그리드. 상세가 '최대'이면 숨긴다 */}
       <div
-        className={`flex min-w-0 flex-1 flex-col gap-2 ${selectedItem && detailWidth === 'max' ? 'hidden' : ''}`}
+        className={`flex min-w-0 flex-1 flex-col gap-3 ${selectedItem && detailWidth === 'max' ? 'hidden' : ''}`}
       >
+        <BrowserNavigation
+          address={address}
+          onAddress={setAddress}
+          onGo={() => {
+            const target = resolveLibraryLocation(roots, address);
+            if (target) {
+              setNavigationError('');
+              navigation.navigate(target);
+            } else setNavigationError('등록된 보관 폴더 안의 경로를 입력하세요.');
+          }}
+          back={navigation.back}
+          forward={navigation.forward}
+          up={
+            query.dir || query.rootId
+              ? () => {
+                  const target = parentLibraryLocation(roots, query);
+                  navigation.navigate(target);
+                }
+              : undefined
+          }
+          refresh={() => {
+            void loadRoots();
+            void load({ ...query, offset: 0 }, false);
+          }}
+        />
+        {navigationError && <p role="alert">{navigationError}</p>}
         <FilterBar query={query} onChange={setQuery} tags={tags} view={view} onView={setView} />
         <div className="flex flex-wrap items-center gap-2 text-xs text-[var(--c-muted)]">
           <span>
             {total}개 중 {items.length}개 표시
             {selected.size > 0 ? ` · ${String(selected.size)}개 선택` : ''}
           </span>
-          <Button
-            disabled={selected.size === 0}
-            onClick={() => void libraryApi.enqueue([...selected])}
-          >
-            선택 항목 압축 대기열에 추가
-          </Button>
-          <Button onClick={() => setSelected(new Set(items.map((i) => i.id)))}>모두 선택</Button>
-          <Button onClick={() => void findDuplicates()}>중복 후보 찾기</Button>
+          {selected.size > 0 && (
+            <>
+              <Button variant="secondary" onClick={() => void libraryApi.enqueue([...selected])}>
+                선택 항목 압축 대기열에 추가
+              </Button>
+              <Button onClick={() => setSelected(new Set())}>선택 해제</Button>
+            </>
+          )}
+          <details className="ml-auto">
+            <summary className="cursor-pointer rounded px-2 py-1.5 hover:bg-[var(--c-surface-2)]">
+              목록 작업
+            </summary>
+            <div className="flex flex-wrap gap-1 py-1">
+              <Button onClick={() => setSelected(new Set(items.map((i) => i.id)))}>
+                모두 선택
+              </Button>
+              <Button onClick={() => void findDuplicates()}>중복 후보 찾기</Button>
+            </div>
+          </details>
         </div>
         {dupes && (
           <DuplicatesPanel
@@ -338,6 +394,11 @@ export function LibraryPage({
             total={total}
             selectedIds={selected}
             onSelect={onSelect}
+            onActivate={(id) => {
+              const item = items.find((entry) => entry.id === id);
+              if (item?.kind === 'video') openPlayer(id);
+              else if (item?.kind === 'image') openViewer(id);
+            }}
             onNeedMore={needMore}
             view={view}
           />
@@ -364,6 +425,7 @@ export function LibraryPage({
             onCompare={onCompare}
             onEdit={onEdit}
             onViewer={() => openViewer(selectedItem.id)}
+            onPlay={() => openPlayer(selectedItem.id)}
             onStep={stepSelection}
             width={detailWidth}
             onWidth={setDetail}
@@ -371,39 +433,6 @@ export function LibraryPage({
         </>
       )}
     </div>
-  );
-}
-
-function TreeChildren({
-  node,
-  depth,
-  current,
-  onPick,
-}: {
-  node: LibraryTreeNode;
-  depth: number;
-  current: string | null;
-  onPick: (dir: string) => void;
-}): ReactNode {
-  if (node.children.length === 0) return null;
-  return (
-    <ul className="ml-2 border-l border-[var(--c-border)] pl-1">
-      {node.children.map((c) => (
-        <li key={c.path}>
-          <button
-            type="button"
-            onClick={() => onPick(c.path)}
-            className={`w-full truncate rounded px-2 py-0.5 text-left text-xs ${current === c.path ? 'bg-[var(--c-surface-2)] font-semibold' : ''}`}
-            title={c.path}
-          >
-            {c.name} ({c.itemCount})
-          </button>
-          {depth < 6 && (
-            <TreeChildren node={c} depth={depth + 1} current={current} onPick={onPick} />
-          )}
-        </li>
-      ))}
-    </ul>
   );
 }
 
@@ -428,133 +457,141 @@ function FilterBar({
     return () => clearTimeout(t);
   }, [search, query, onChange]);
   const kind = query.kinds.length === 1 ? query.kinds[0] : 'all';
+  const activeFilters = [
+    query.minRating > 0,
+    query.label !== null,
+    query.tags.length > 0,
+    query.compressed !== 'any',
+    query.includeMissing,
+  ].filter(Boolean).length;
   return (
-    <div className="flex flex-wrap items-center gap-2 text-sm">
-      <input
-        className="w-48 rounded border border-[var(--c-border)] bg-[var(--c-surface)] p-1.5"
-        placeholder="파일명 검색"
-        value={search}
-        onChange={(e) => setSearch(e.target.value)}
-        aria-label="파일명 검색"
-      />
-      <select
-        className="rounded border border-[var(--c-border)] bg-[var(--c-surface)] p-1.5"
-        value={kind}
-        onChange={(e) =>
-          onChange({
-            ...query,
-            kinds: e.target.value === 'all' ? [] : [e.target.value as 'video' | 'image'],
-          })
-        }
-        aria-label="종류"
-      >
-        <option value="all">영상+이미지</option>
-        <option value="video">영상</option>
-        <option value="image">이미지</option>
-      </select>
-      <select
-        className="rounded border border-[var(--c-border)] bg-[var(--c-surface)] p-1.5"
-        value={query.minRating}
-        onChange={(e) => onChange({ ...query, minRating: Number(e.target.value) })}
-        aria-label="최소 평점"
-      >
-        <option value={0}>평점 전체</option>
-        {[1, 2, 3, 4, 5].map((n) => (
-          <option key={n} value={n}>
-            {'★'.repeat(n)} 이상
-          </option>
-        ))}
-      </select>
-      <select
-        className="rounded border border-[var(--c-border)] bg-[var(--c-surface)] p-1.5"
-        value={query.label ?? ''}
-        onChange={(e) =>
-          onChange({
-            ...query,
-            label: e.target.value === '' ? null : (e.target.value as MediaLabel),
-          })
-        }
-        aria-label="라벨"
-      >
-        <option value="">라벨 전체</option>
-        {MEDIA_LABELS.map((l) => (
-          <option key={l} value={l}>
-            {LABEL_NAMES[l]}
-          </option>
-        ))}
-      </select>
-      <select
-        className="rounded border border-[var(--c-border)] bg-[var(--c-surface)] p-1.5"
-        value={query.tags[0] ?? ''}
-        onChange={(e) =>
-          onChange({ ...query, tags: e.target.value === '' ? [] : [e.target.value] })
-        }
-        aria-label="태그"
-      >
-        <option value="">태그 전체</option>
-        {tags.map((t) => (
-          <option key={t.name} value={t.name}>
-            {t.name} ({t.count})
-          </option>
-        ))}
-      </select>
-      <select
-        className="rounded border border-[var(--c-border)] bg-[var(--c-surface)] p-1.5"
-        value={query.compressed}
-        onChange={(e) =>
-          onChange({ ...query, compressed: e.target.value as LibraryQuery['compressed'] })
-        }
-        aria-label="압축 여부"
-      >
-        <option value="any">압축 여부 전체</option>
-        <option value="no">아직 압축 안 함</option>
-        <option value="yes">압축 작업 있음</option>
-      </select>
-      <select
-        className="rounded border border-[var(--c-border)] bg-[var(--c-surface)] p-1.5"
-        value={`${query.sort}:${query.order}`}
-        onChange={(e) => {
-          const [sort, order] = e.target.value.split(':') as [
-            LibraryQuery['sort'],
-            LibraryQuery['order'],
-          ];
+    <div className="space-y-2 text-sm">
+      <BrowserTools
+        search={search}
+        onSearch={setSearch}
+        sort={`${query.sort}:${query.order}`}
+        onSort={(value) => {
+          const [sort, order] = value.split(':') as [LibraryQuery['sort'], LibraryQuery['order']];
           onChange({ ...query, sort, order });
         }}
-        aria-label="정렬"
-      >
-        <option value="name:asc">이름 ↑</option>
-        <option value="name:desc">이름 ↓</option>
-        <option value="date:desc">최근 수정</option>
-        <option value="date:asc">오래된 수정</option>
-        <option value="size:desc">큰 파일</option>
-        <option value="size:asc">작은 파일</option>
-        <option value="duration:desc">긴 영상</option>
-        <option value="rating:desc">평점 높은 순</option>
-      </select>
-      <label className="flex items-center gap-1 text-xs">
-        <input
-          type="checkbox"
-          checked={query.includeMissing}
-          onChange={(e) => onChange({ ...query, includeMissing: e.target.checked })}
-        />{' '}
-        없어진 파일 포함
-      </label>
-      <span className="ml-auto flex gap-1">
-        <Button
-          variant={view === 'grid' ? 'primary' : 'ghost'}
-          onClick={() => onView('grid')}
-          aria-label="썸네일 보기"
-        >
-          ▦
-        </Button>
-        <Button
-          variant={view === 'list' ? 'primary' : 'ghost'}
-          onClick={() => onView('list')}
-          aria-label="목록 보기"
-        >
-          ☰
-        </Button>
-      </span>
+        sortOptions={[
+          { value: 'name:asc', label: '이름 ↑' },
+          { value: 'name:desc', label: '이름 ↓' },
+          { value: 'date:desc', label: '최근 수정' },
+          { value: 'date:asc', label: '오래된 수정' },
+          { value: 'size:desc', label: '큰 파일' },
+          { value: 'size:asc', label: '작은 파일' },
+          { value: 'duration:desc', label: '긴 영상' },
+          { value: 'rating:desc', label: '평점 높은 순' },
+        ]}
+        view={view}
+        onView={onView}
+        extra={
+          <select
+            aria-label="종류"
+            value={kind}
+            onChange={(e) =>
+              onChange({
+                ...query,
+                kinds: e.target.value === 'all' ? [] : [e.target.value as 'video' | 'image'],
+              })
+            }
+          >
+            <option value="all">영상+이미지</option>
+            <option value="video">영상</option>
+            <option value="image">이미지</option>
+          </select>
+        }
+      />
+      <details className="text-xs text-[var(--c-muted)]">
+        <summary className="w-fit cursor-pointer rounded px-1 py-1.5 hover:text-[var(--c-text)]">
+          상세 필터{activeFilters > 0 ? ` · ${String(activeFilters)}개 적용 중` : ''}
+        </summary>
+        <div className="flex flex-wrap items-center gap-2 pb-2 pt-1">
+          <select
+            className="rounded border border-[var(--c-border)] bg-[var(--c-surface)] p-1.5"
+            value={query.minRating}
+            onChange={(e) => onChange({ ...query, minRating: Number(e.target.value) })}
+            aria-label="최소 평점"
+          >
+            <option value={0}>평점 전체</option>
+            {[1, 2, 3, 4, 5].map((n) => (
+              <option key={n} value={n}>
+                {'★'.repeat(n)} 이상
+              </option>
+            ))}
+          </select>
+          <select
+            className="rounded border border-[var(--c-border)] bg-[var(--c-surface)] p-1.5"
+            value={query.label ?? ''}
+            onChange={(e) =>
+              onChange({
+                ...query,
+                label: e.target.value === '' ? null : (e.target.value as MediaLabel),
+              })
+            }
+            aria-label="라벨"
+          >
+            <option value="">라벨 전체</option>
+            {MEDIA_LABELS.map((l) => (
+              <option key={l} value={l}>
+                {LABEL_NAMES[l]}
+              </option>
+            ))}
+          </select>
+          <select
+            className="rounded border border-[var(--c-border)] bg-[var(--c-surface)] p-1.5"
+            value={query.tags[0] ?? ''}
+            onChange={(e) =>
+              onChange({ ...query, tags: e.target.value === '' ? [] : [e.target.value] })
+            }
+            aria-label="태그"
+          >
+            <option value="">태그 전체</option>
+            {tags.map((t) => (
+              <option key={t.name} value={t.name}>
+                {t.name} ({t.count})
+              </option>
+            ))}
+          </select>
+          <select
+            className="rounded border border-[var(--c-border)] bg-[var(--c-surface)] p-1.5"
+            value={query.compressed}
+            onChange={(e) =>
+              onChange({ ...query, compressed: e.target.value as LibraryQuery['compressed'] })
+            }
+            aria-label="압축 여부"
+          >
+            <option value="any">압축 여부 전체</option>
+            <option value="no">아직 압축 안 함</option>
+            <option value="yes">압축 작업 있음</option>
+          </select>
+          <label className="flex items-center gap-1 text-xs">
+            <input
+              type="checkbox"
+              checked={query.includeMissing}
+              onChange={(e) => onChange({ ...query, includeMissing: e.target.checked })}
+            />{' '}
+            없어진 파일 포함
+          </label>
+          {activeFilters > 0 && (
+            <Button
+              onClick={() =>
+                onChange({
+                  ...query,
+                  minRating: 0,
+                  label: null,
+                  tags: [],
+                  compressed: 'any',
+                  includeMissing: false,
+                })
+              }
+            >
+              상세 필터 초기화
+            </Button>
+          )}
+        </div>
+      </details>
     </div>
   );
 }

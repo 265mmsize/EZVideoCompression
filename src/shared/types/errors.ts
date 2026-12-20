@@ -6,6 +6,8 @@
  */
 
 export const ERROR_CODES = [
+  'AUTH_REQUIRED',
+  'AUTH_FAILED',
   'TOOL_NOT_FOUND',
   'TOOL_VERSION_UNSUPPORTED',
   'INVALID_REQUEST',
@@ -31,6 +33,8 @@ export const ERROR_CODES = [
   'PREVIEW_FAILED',
   'IMAGE_EDIT_FAILED',
   'CAPTURE_FAILED',
+  'NATIVE_PLAYER_FAILED',
+  'PLAYER_FAILED',
   'UNKNOWN',
 ] as const;
 
@@ -45,6 +49,16 @@ export interface ErrorInfo {
 }
 
 export const ERROR_CATALOG: Readonly<Record<ErrorCode, ErrorInfo>> = {
+  AUTH_REQUIRED: {
+    title: '앱이 잠겨 있습니다',
+    cause: '현재 세션에서는 실제 데이터에 접근할 수 없습니다.',
+    action: '잠금 화면에서 비밀번호를 입력하세요.',
+  },
+  AUTH_FAILED: {
+    title: '인증하지 못했습니다',
+    cause: '입력한 비밀번호가 올바르지 않거나 재시도 대기 중입니다.',
+    action: '비밀번호를 확인하고 다시 시도하세요.',
+  },
   TOOL_NOT_FOUND: {
     title: 'FFmpeg 를 찾을 수 없습니다',
     cause: '번들된 ffmpeg/ffprobe 도 없고, 시스템 PATH 에서도 실행 파일을 찾지 못했습니다.',
@@ -171,6 +185,16 @@ export const ERROR_CATALOG: Readonly<Record<ErrorCode, ErrorInfo>> = {
     title: '화면을 캡처하지 못했습니다',
     cause: '캡처 대상이 사라졌거나 운영체제가 화면 접근을 거부했습니다.',
     action: '대상을 다시 고르고, Windows 설정의 화면 캡처 권한을 확인하세요.',
+  },
+  NATIVE_PLAYER_FAILED: {
+    title: 'Pot-X 재생에 실패했습니다',
+    cause: '네이티브 모듈이 없거나 현재 영상 형식을 재생할 수 없습니다.',
+    action: '기본 미리보기를 사용하거나 Pot-X 모듈을 다시 설치하세요.',
+  },
+  PLAYER_FAILED: {
+    title: '고급 재생기를 사용할 수 없습니다',
+    cause: 'HongsPlayer 연결 또는 재생 명령을 완료하지 못했습니다.',
+    action: '재생 창을 닫고 다시 열거나 통합 앱을 다시 설치하세요.',
   },
   UNKNOWN: {
     title: '알 수 없는 오류가 발생했습니다',

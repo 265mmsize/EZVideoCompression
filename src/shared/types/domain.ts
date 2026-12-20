@@ -1,3 +1,4 @@
+import type { ImageAnnotation } from '../imageAnnotations';
 /**
  * 도메인 타입 정의.
  *
@@ -571,7 +572,7 @@ export interface CacheStats {
 // 이미지 편집 · 화면 캡처 (1.3.0)
 // ---------------------------------------------------------------------------
 
-export const IMAGE_EXPORT_FORMATS = ['keep', 'jpeg', 'png', 'webp'] as const;
+export const IMAGE_EXPORT_FORMATS = ['keep', 'jpeg', 'png', 'webp', 'bmp', 'gif'] as const;
 export type ImageExportFormat = (typeof IMAGE_EXPORT_FORMATS)[number];
 export const RESIZE_FILTERS = ['lanczos', 'bicubic'] as const;
 export type ResizeFilter = (typeof RESIZE_FILTERS)[number];
@@ -606,6 +607,7 @@ export interface ImageEnhance {
 
 /** 편집 연산. 적용 순서: 자르기 → 90° 회전·뒤집기 → 미세 회전 → 크기 조정 → 화질 보정 */
 export interface ImageEditOps {
+  annotations?: ImageAnnotation[];
   crop: ImageCrop | null;
   rotate: Rotation;
   flipH: boolean;
@@ -960,6 +962,7 @@ export interface EditProject {
 }
 
 export interface EditProjectSummary {
+  corrupt?: boolean;
   id: string;
   name: string;
   clipCount: number;
@@ -1004,3 +1007,39 @@ export interface EditRenderProgress {
   previewId: string | null;
   error: string | null;
 }
+/** Separate native video window. Phase 1A: silent CPU decoding / D3D11 presentation. */
+export interface NativePlayerStatus {
+  available: boolean;
+  running: boolean;
+  playing: boolean;
+  itemId: string | null;
+  error: string | null;
+  reason: string | null;
+}
+
+/** VideoSlim-managed NextPlayer session, with native video and default-device audio output. */
+export interface PlayerStatus {
+  /** Opaque current media session; guards late subtitle overlay updates on reused NAS IDs. */
+  mediaSession?:string|null;
+  processId: number | null;
+  available: boolean;
+  running: boolean;
+  ready: boolean;
+  itemId: string | null;
+  fileName: string;
+  state: 'Empty' | 'Opening' | 'Playing' | 'Paused' | 'Stopped' | 'Ended' | 'Error';
+  timeMs: number;
+  durationMs: number;
+  canSeek: boolean;
+  rate: number;
+  volume: number;
+  muted: boolean;
+  playedAudioBuffers: number;
+  displayedPictures: number;
+  error: string | null;
+  reason: string | null;
+}
+export type PlayerCommand =
+  | { command: 'playPause' | 'stop' | 'preferences' | 'advanced' | 'focus' }
+  | { command: 'seek' | 'rate' | 'volume'; value: number }
+  | { command: 'mute'; value: boolean };

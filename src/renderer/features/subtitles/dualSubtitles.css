@@ -1,0 +1,106 @@
+@layer components {
+  .dual-subtitle-controls {
+    border: 1px solid var(--c-border);
+    border-radius: 7px;
+    padding: 9px 12px;
+    font-size: 12px;
+    margin-top: 8px;
+  }
+  .dual-subtitle-controls > summary {
+    cursor: pointer;
+    font-weight: 600;
+  }
+  .dual-subtitle-controls p,
+  .dual-subtitle-settings p {
+    font-size: 11px;
+    line-height: 1.7;
+    color: var(--c-muted);
+    margin: 9px 0;
+  }
+  .dual-subtitle-options {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    flex-wrap: wrap;
+    margin-top: 10px;
+  }
+  .dual-subtitle-check {
+    display: inline-flex;
+    gap: 7px;
+    align-items: center;
+    font-size: 12px;
+  }
+  .dual-subtitle-options select {
+    padding: 5px 8px;
+    border: 1px solid var(--c-border);
+    border-radius: 5px;
+    background: var(--c-surface);
+    margin-left: 6px;
+  }
+  .dual-subtitle-position-grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 12px 20px;
+    margin: 14px 0;
+  }
+  .dual-subtitle-position-grid label {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 5px;
+    font-size: 11px;
+  }
+  .dual-subtitle-position-grid input {
+    width: 100%;
+    accent-color: var(--c-accent, #5268f4);
+  }
+  .dual-subtitle-position-grid label > span {
+    font-variant-numeric: tabular-nums;
+    color: var(--c-muted);
+  }
+  .dual-subtitle-layer {
+    position: absolute;
+    z-index: 5;
+    max-width: 90%;
+    white-space: pre-line;
+    text-align: center;
+    line-height: 1.4;
+    color: white;
+    background: rgb(0 0 0 / 40%);
+    border-radius: 5px;
+    padding: 4px 8px;
+    text-shadow: 0 1px 3px black;
+    pointer-events: none;
+    overflow-wrap: anywhere;
+  }
+  .dual-subtitle-layer.is-adjustable {
+    pointer-events: auto;
+    cursor: move;
+    touch-action: none;
+    outline: 1px dashed #ffffff80;
+  }
+  .dual-subtitle-settings {
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+    max-width: 640px;
+  }
+  .dual-subtitle-settings > label:not(.dual-subtitle-check) {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    font-size: 12px;
+  }
+  .dual-subtitle-settings input:not([type='checkbox']) {
+    padding: 9px 11px;
+    border: 1px solid var(--c-border);
+    border-radius: 6px;
+    background: var(--c-surface);
+    color: var(--c-text);
+  }
+  .dual-subtitle-controls .dual-subtitle-error,
+  .dual-subtitle-settings .dual-subtitle-error {
+    color: var(--c-danger, #b83c4d);
+  }
+}
